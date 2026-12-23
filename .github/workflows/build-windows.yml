@@ -23,8 +23,34 @@ jobs:
         run: npm ci
       - name: Run tests
         run: npm test
+      - name: Verify Windows signing certificate
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)) {
+            throw "Missing repository secret WINDOWS_CERTIFICATE_BASE64."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            throw "Missing repository secret WINDOWS_CERTIFICATE_PASSWORD."
+          }
       - name: Build Windows installer
         run: npm run dist:win
+        env:
+          WIN_CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      - name: Verify installer signature
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path dist -Filter "*.exe" | Select-Object -First 1
+          if ($null -eq $installer) {
+            throw "Windows installer was not produced."
+          }
+          $signature = Get-AuthenticodeSignature -FilePath $installer.FullName
+          if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+            throw "Windows installer signature is not valid: $($signature.Status) $($signature.StatusMessage)"
+          }
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
