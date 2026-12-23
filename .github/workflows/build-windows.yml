@@ -64,7 +64,7 @@ jobs:
           }
           foreach ($storeName in $storeNames) {
             Write-Host "Adding certificate to the current user's $storeName store."
-            & certutil.exe -f -user -addstore $storeName $certificatePath
+            & certutil.exe -f -user -silent -addstore $storeName $certificatePath
             if ($LASTEXITCODE -ne 0) {
               throw "certutil failed to add the certificate to the $storeName store (exit code $LASTEXITCODE)."
             }
