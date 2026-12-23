@@ -83,7 +83,7 @@ To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJ
 
 ## Windows code signing
 
-The GitHub Actions workflow requires a Windows code-signing PFX and fails rather than producing an unsigned installer when its signing secrets are missing. A self-signed certificate can sign the installer, but it is not automatically trusted by Windows. The workflow trusts its public certificate only on the temporary CI runner for signature verification; each school computer must separately trust the public certificate.
+The GitHub Actions workflow requires a Windows code-signing PFX and fails rather than producing an unsigned installer when its signing secrets are missing. It verifies the installer signature against the configured public certificate and checks the signed file hash without installing the self-signed certificate into the temporary CI runner's trust stores. A self-signed certificate is not automatically trusted by Windows; each school computer must separately trust the public certificate.
 
 On Ubuntu, create a password-protected self-signed certificate outside the repository:
 
