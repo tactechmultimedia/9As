@@ -64,8 +64,8 @@ test('initial setup requests school logos and UI is built without SMS network as
   for (const portal of ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']) {
     assert.match(html, new RegExp(`portals/${portal}/renderer\\.js`));
   }
-  assert.match(renderer, /First school logo \*/);
-  assert.match(renderer, /Second school logo \(optional\)/);
+  assert.match(renderer, /imageField\('First school logo', 'primaryLogo', '', \{ required: true \}\)/);
+  assert.match(renderer, /imageField\('Second school logo \(optional\)', 'secondaryLogo'\)/);
   assert.match(renderer, /Contact Support: <strong>0240 443 532<\/strong>/);
   assert.doesNotMatch(html, /firebase|fonts\.googleapis|cdnjs\.cloudflare/);
 });

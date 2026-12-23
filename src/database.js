@@ -43,6 +43,17 @@ function initializeDatabase(db) {
       guardian_name TEXT NOT NULL DEFAULT '',
       guardian_phone TEXT NOT NULL DEFAULT '',
       address TEXT NOT NULL DEFAULT '',
+      school_year TEXT NOT NULL DEFAULT '',
+      admission_date TEXT NOT NULL DEFAULT '',
+      mother_name TEXT NOT NULL DEFAULT '',
+      mother_phone TEXT NOT NULL DEFAULT '',
+      mother_residence TEXT NOT NULL DEFAULT '',
+      father_name TEXT NOT NULL DEFAULT '',
+      father_phone TEXT NOT NULL DEFAULT '',
+      father_residence TEXT NOT NULL DEFAULT '',
+      parent_email TEXT NOT NULL DEFAULT '',
+      photo_mime_type TEXT NOT NULL DEFAULT '',
+      photo_data BLOB,
       status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Accepted', 'Rejected')),
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -61,6 +72,8 @@ function initializeDatabase(db) {
       guardian_name TEXT NOT NULL DEFAULT '',
       guardian_phone TEXT NOT NULL DEFAULT '',
       address TEXT NOT NULL DEFAULT '',
+      photo_mime_type TEXT NOT NULL DEFAULT '',
+      photo_data BLOB,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -171,12 +184,35 @@ function initializeDatabase(db) {
     ['father_phone', "TEXT NOT NULL DEFAULT ''"],
     ['father_residence', "TEXT NOT NULL DEFAULT ''"],
     ['parent_email', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_mime_type', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_data', 'BLOB']
+  ]) addColumn('admissions', name, definition);
+  for (const [name, definition] of [
+    ['school_year', "TEXT NOT NULL DEFAULT ''"],
+    ['admission_date', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_name', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_residence', "TEXT NOT NULL DEFAULT ''"],
+    ['father_name', "TEXT NOT NULL DEFAULT ''"],
+    ['father_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['father_residence', "TEXT NOT NULL DEFAULT ''"],
+    ['parent_email', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_mime_type', "TEXT NOT NULL DEFAULT ''"],
+    ['photo_data', 'BLOB'],
     ['deleted_at', 'TEXT']
   ]) addColumn('students', name, definition);
   addColumn('payments', 'receipt_no', 'TEXT');
   addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'assigned_classes', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('users', 'assigned_subjects', "TEXT NOT NULL DEFAULT '[]'");
+
+  const defaultClasses = [
+    'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2',
+    'Basic 1', 'Basic 2', 'Basic 3', 'Basic 4', 'Basic 5', 'Basic 6',
+    'JHS 1', 'JHS 2', 'JHS 3'
+  ];
+  const insertClass = db.prepare('INSERT OR IGNORE INTO school_classes (name) VALUES (?)');
+  db.transaction(() => defaultClasses.forEach((name) => insertClass.run(name)))();
 
   return db;
 }

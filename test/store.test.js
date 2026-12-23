@@ -19,6 +19,19 @@ function createStore() {
   return { db, admin };
 }
 
+test('default school classes are added without removing an existing custom class', () => {
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE school_classes (id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
+  db.prepare('INSERT INTO school_classes (name) VALUES (?)').run('Custom Level');
+  initializeDatabase(db);
+
+  const classes = store.getSchoolSetupData(db).classes;
+  assert.ok(classes.includes('Custom Level'));
+  assert.ok(classes.includes('Nursery 1'));
+  assert.ok(classes.includes('JHS 3'));
+  db.close();
+});
+
 test('first-run setup creates one super administrator and prevents a second bootstrap', () => {
   const db = initializeDatabase(new Database(':memory:'));
   assert.deepEqual(store.getBootstrapStatus(db), { needsSetup: true, schoolName: '', logos: [] });
@@ -33,6 +46,9 @@ test('first-run setup creates one super administrator and prevents a second boot
 
   assert.equal(admin.role, 'super_admin');
   assert.deepEqual(admin.permissions, store.PORTALS);
+  assert.equal(typeof store.getAdministratorData, 'function');
+  assert.ok(store.getAdministratorData(db).classes.includes('Nursery 1'));
+  assert.throws(() => store.saveSchoolClass(db, { name: 'basic 3' }), /already exists/);
   assert.deepEqual(store.getBootstrapStatus(db), { needsSetup: false, schoolName: 'Sample School', logos: ['primary'] });
   assert.equal(store.getSchoolBranding(db).logos.primary, `data:image/png;base64,${Buffer.from(logo).toString('base64')}`);
   assert.throws(() => store.createInitialAdmin(db, {}), /already been completed/);
@@ -51,11 +67,19 @@ test('authentication verifies the password and refuses inactive accounts', () =>
 test('accepting an admission creates exactly one student and status can be restored', () => {
   const { db } = createStore();
   const admission = store.saveAdmission(db, {
-    firstName: 'Ama',
+    firstName: 'Ama-K',
     lastName: 'Mensah',
     className: 'Basic 4',
     guardianName: 'Kojo Mensah',
-    guardianPhone: '0240000000'
+    guardianPhone: '0240000000',
+    motherName: 'Ama Mensah',
+    motherPhone: '0240000001',
+    motherResidence: 'Accra',
+    fatherName: 'Kojo Mensah',
+    fatherPhone: '0240000002',
+    fatherResidence: 'Tema',
+    parentEmail: 'parents@example.com',
+    photo: { name: 'student.png', data: logo }
   });
 
   const firstDecision = store.setAdmissionStatus(db, { id: admission.id, status: 'Accepted' });
@@ -63,7 +87,22 @@ test('accepting an admission creates exactly one student and status can be resto
   assert.equal(firstDecision.studentId, secondDecision.studentId);
   assert.equal(store.listStudents(db).length, 1);
   assert.match(store.listStudents(db)[0].student_no, /^9AS-\d{4}-\d{5}$/);
+  assert.equal(store.listStudents(db)[0].first_name, 'Ama-K');
+  assert.equal(store.listStudents(db)[0].mother_phone, '0240000001');
+  assert.equal(store.listStudents(db)[0].parent_email, 'parents@example.com');
+  assert.equal(store.listStudents(db)[0].photo, `data:image/png;base64,${Buffer.from(logo).toString('base64')}`);
   assert.equal(store.setAdmissionStatus(db, { id: admission.id, status: 'Rejected' }).admission.status, 'Rejected');
+  db.close();
+});
+
+test('person names and calendar dates are validated server-side', () => {
+  const { db } = createStore();
+  assert.throws(() => store.saveStudent(db, {
+    firstName: 'Ama2', lastName: 'Mensah', className: 'Basic 4'
+  }), /letters, spaces, and hyphens only/);
+  assert.throws(() => store.saveStudent(db, {
+    firstName: 'Ama', lastName: 'Mensah', className: 'Basic 4', dateOfBirth: '2025-02-30'
+  }), /valid date/);
   db.close();
 });
 
@@ -108,7 +147,6 @@ test('academic scores are bounded and user access cannot exceed the assigning ad
 
 test('tutor books validate mark components, assigned class and subject, and preserve archived marks', () => {
   const { db, admin } = createStore();
-  store.saveSchoolClass(db, { name: 'Basic 3' });
   const student = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 3' });
   const subject = store.saveSubject(db, { name: 'English', code: 'ENG' });
   const teacher = store.createUser(db, admin, {

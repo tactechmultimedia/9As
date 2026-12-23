@@ -52,8 +52,9 @@ function createWindow() {
     }
   });
 
+  const webContentsId = window.webContents.id;
   window.loadFile(path.join(__dirname, 'index.html'));
-  window.on('closed', () => sessions.delete(window.webContents.id));
+  window.on('closed', () => sessions.delete(webContentsId));
   return window;
 }
 

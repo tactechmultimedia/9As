@@ -4,13 +4,13 @@
 
 ## What is included
 
-- **First-run setup:** creates the local database, prompts for a primary and optional second school logo, and creates the first Super Admin account. School logos are stored as image data in SQLite; `assets/logo.png` is used for 9As application branding and the Windows app icon.
-- **Admissions:** register applicants and accept or reject applications. Accepting an application creates a student record and unique student number.
-- **Students:** maintain learner and family contact details, class placement, academic year, and admission date; search, filter, deactivate, archive, and restore student records.
+- **First-run setup:** creates the local database, previews a required primary and optional second school logo, and creates the first Super Admin account. School logos are stored as image data in SQLite; `assets/logo.png` is used for in-app branding and `assets/app.ico` is the high-contrast Windows app icon.
+- **Admissions:** register applicants with a photo and family/contact details, then accept or reject applications. Accepting an application copies those details and the photo into a student record with a unique student number.
+- **Students:** maintain learner photos, family contact details, class placement, academic year, and admission date; search, filter, deactivate, archive, and restore student records.
 - **Academics:** manage academic terms and subjects, set the current term, and save scores and remarks by student, term, and subject.
 - **Finance:** create student fee invoices, record dated cash/mobile-money/bank/cheque payments, track balances, and issue printable receipts with receipt numbers. Overpayments are rejected.
 - **Tutors:** create class assessment, examination, and mock books; enter marks for assigned students and subjects; close, reopen, archive, and restore books. Assessment components include CAT 1, CAT 2, group work, and project work.
-- **Administrator:** update school details and logos, define classes, create staff accounts, assign portal permissions, and scope tutor accounts to assigned classes and subjects.
+- **Administrator:** update school details and logos, use the prefilled Nursery-to-JHS class list (and add custom classes), create staff accounts, assign portal permissions, and scope tutor accounts to assigned classes and subjects.
 - **Offline storage:** SQLite is stored in Electron's per-user application data folder (`%APPDATA%/9As/9as.sqlite` on Windows), outside the installation directory; no account, school, or student data is sent to a server.
 - **Portal isolation:** each portal has its own `renderer.js` and `styles.css` under `portals/`. Shared display helpers are in `portals/shared/`; app startup, navigation, and IPC/database code are separate.
 
@@ -77,9 +77,9 @@ To issue a license offline:
 
 The offline license check detects invalid signatures, a different device fingerprint, expired licenses, and obvious clock rollback. License-state data is encrypted with the operating system where Electron's secure storage is available. Offline enforcement is a deterrent, not tamper-proof DRM: a determined user with control of the computer can alter local files or the application. No license or update check sends student records to a server. Online license revocation and centralized transfer enforcement are not included.
 
-The app checks `https://nineace.web.app/updates/latest.json` at most once per 24 hours. If a newer version is available, the user can open its HTTPS installer link in a browser; installation is never automatic. The SQLite database remains under the user's app-data directory, outside the installation folder.
+The app checks `https://nineace.web.app/updates/latest.json` at most once per 24 hours. If a newer version is available, the user is prompted to download its HTTPS installer; installation is never automatic. The SQLite database remains under the user's app-data directory, outside the installation folder.
 
-To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.1`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
+To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.2`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
 
 ## Windows code signing
 
@@ -135,7 +135,7 @@ Before installing 9As on a Windows computer, verify the certificate's SHA-256 fi
 
 ## Local data and account notes
 
-The SQLite database is stored outside the installation directory, so installing or upgrading the app does not replace the database file. App updates may apply additive schema migrations on first launch, but do not delete school records. The Administrator portal can create a consistent SQLite backup while the app is open. The initial Super Admin password cannot be recovered from the app; protect it and create additional accounts with only the portal access they need.
+The SQLite database is stored outside the installation directory, so installing or upgrading the app does not replace the database file. App updates may apply additive schema migrations on first launch, but do not delete school records. The Administrator portal can create a consistent SQLite backup while the app is open. The initial Super Admin password cannot be recovered from the app; protect it and create additional named accounts with only the portal access they need. The per-computer license supports multiple individual user accounts on that computer. Login can optionally remember an email address locally; passwords are never saved.
 
 The app is intended for one computer at a time. This release does not synchronize records between computers or include online parent/student portals.
 

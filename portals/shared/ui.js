@@ -30,14 +30,38 @@
   }
 
   function textField(label, name, value = '', options = {}) {
-    const { type = 'text', required = false, placeholder = '', full = false, min = '', step = '', accept = '' } = options;
+    const {
+      type = 'text', required = false, placeholder = '', full = false, min = '', step = '',
+      accept = '', sanitize = '', maxLength = ''
+    } = options;
     const fieldValue = type === 'file' ? '' : `value="${escape(value)}"`;
-    return `<div class="field${full ? ' full' : ''}">
-      <label for="${escape(name)}">${escape(label)}${required ? ' *' : ''}</label>
-      <input id="${escape(name)}" name="${escape(name)}" type="${escape(type)}" ${fieldValue}
+    const input = `<input id="${escape(name)}" name="${escape(name)}" type="${escape(type)}" ${fieldValue}
         placeholder="${escape(placeholder)}" ${required ? 'required' : ''}
         ${min ? `min="${escape(min)}"` : ''} ${step ? `step="${escape(step)}"` : ''}
-        ${accept ? `accept="${escape(accept)}"` : ''}>
+        ${accept ? `accept="${escape(accept)}"` : ''} ${sanitize ? `data-sanitize="${escape(sanitize)}"` : ''}
+        ${maxLength ? `maxlength="${escape(maxLength)}"` : ''}>`;
+    return `<div class="field${full ? ' full' : ''}">
+      <label for="${escape(name)}">${escape(label)}${required ? ' *' : ''}</label>
+      ${type === 'password' ? `<div class="password-control">${input}
+        <button class="password-toggle" type="button" data-action="toggle-password" data-target="${escape(name)}"
+          aria-label="Show ${escape(label.toLowerCase())}" aria-pressed="false">Show</button></div>` : input}
+    </div>`;
+  }
+
+  function imageField(label, name, previewUrl = '', { required = false, full = false } = {}) {
+    const hasPreview = Boolean(previewUrl);
+    return `<div class="field image-upload${full ? ' full' : ''}">
+      <label for="${escape(name)}">${escape(label)}${required ? ' *' : ''}</label>
+      <input id="${escape(name)}" name="${escape(name)}" type="file" accept="image/png,image/jpeg,image/webp"
+        data-image-preview ${required ? 'required' : ''}>
+      <input type="hidden" name="${escape(name)}Cleared" value="false">
+      <div class="image-preview-row">
+        <img id="preview-${escape(name)}" class="image-preview ${hasPreview ? '' : 'is-hidden'}"
+          ${hasPreview ? `src="${escape(previewUrl)}"` : ''} alt="${escape(label)} preview">
+        <button type="button" class="button secondary small ${hasPreview ? '' : 'is-hidden'}"
+          data-action="clear-image" data-target="${escape(name)}">Remove image</button>
+      </div>
+      <p class="muted image-help">PNG, JPEG, or WebP; maximum 2 MB.</p>
     </div>`;
   }
 
@@ -83,6 +107,7 @@
     heading,
     emptyRow,
     textField,
+    imageField,
     selectField,
     checks,
     openModal,

@@ -5,24 +5,28 @@
   function fields(student, classes) {
     const classField = classes.length
       ? ui.selectField('Current class', 'className', classes, student.class_name || '')
-      : ui.textField('Current class', 'className', student.class_name || '', { required: true });
+      : ui.selectField('Current class', 'className', [
+        'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2', 'Basic 1', 'Basic 2', 'Basic 3',
+        'Basic 4', 'Basic 5', 'Basic 6', 'JHS 1', 'JHS 2', 'JHS 3'
+      ], student.class_name || '');
     return `<div class="form-grid">
       ${ui.textField('Student ID (auto-generated if blank)', 'studentNo', student.student_no || '', { full: true })}
-      ${ui.textField('First name', 'firstName', student.first_name || '', { required: true })}
-      ${ui.textField('Last name', 'lastName', student.last_name || '', { required: true })}
-      ${ui.textField('Other names', 'otherNames', student.other_names || '')}
+      ${ui.imageField('Student photo', 'photo', student.photo || '', { full: true })}
+      ${ui.textField('First name', 'firstName', student.first_name || '', { required: true, sanitize: 'person-name' })}
+      ${ui.textField('Last name', 'lastName', student.last_name || '', { required: true, sanitize: 'person-name' })}
+      ${ui.textField('Other names', 'otherNames', student.other_names || '', { sanitize: 'person-name' })}
       ${ui.selectField('Gender', 'gender', [{ value: '', label: 'Not specified' }, 'Female', 'Male', 'Other'], student.gender || '', false)}
       ${ui.textField('Date of birth', 'dateOfBirth', student.date_of_birth || '', { type: 'date' })}
       ${classField}
       ${ui.textField('Academic year', 'schoolYear', student.school_year || '')}
       ${ui.textField('Admission date', 'admissionDate', student.admission_date || '', { type: 'date' })}
-      ${ui.textField('Guardian name', 'guardianName', student.guardian_name || '')}
-      ${ui.textField('Guardian phone', 'guardianPhone', student.guardian_phone || '', { type: 'tel' })}
-      ${ui.textField("Mother's name", 'motherName', student.mother_name || '')}
-      ${ui.textField("Mother's phone", 'motherPhone', student.mother_phone || '', { type: 'tel' })}
+      ${ui.textField('Guardian name', 'guardianName', student.guardian_name || '', { sanitize: 'person-name' })}
+      ${ui.textField('Guardian phone', 'guardianPhone', student.guardian_phone || '', { type: 'tel', sanitize: 'phone' })}
+      ${ui.textField("Mother's name", 'motherName', student.mother_name || '', { sanitize: 'person-name' })}
+      ${ui.textField("Mother's phone", 'motherPhone', student.mother_phone || '', { type: 'tel', sanitize: 'phone' })}
       ${ui.textField("Mother's residence", 'motherResidence', student.mother_residence || '')}
-      ${ui.textField("Father's name", 'fatherName', student.father_name || '')}
-      ${ui.textField("Father's phone", 'fatherPhone', student.father_phone || '', { type: 'tel' })}
+      ${ui.textField("Father's name", 'fatherName', student.father_name || '', { sanitize: 'person-name' })}
+      ${ui.textField("Father's phone", 'fatherPhone', student.father_phone || '', { type: 'tel', sanitize: 'phone' })}
       ${ui.textField("Father's residence", 'fatherResidence', student.father_residence || '')}
       ${ui.textField('Parent email', 'parentEmail', student.parent_email || '', { type: 'email', full: true })}
       <div class="field full"><label for="student-address">Address</label>
@@ -84,6 +88,8 @@
 
   async function submit(form, values, env) {
     if (form.dataset.form !== 'student-save') return false;
+    const photo = form.elements.photo.files[0];
+    if (photo) values.photo = await env.readImage(photo);
     await env.call(window.nineAs.students.save, { ...values, id: form.dataset.id });
     ui.closeModal();
     env.notify('Student record saved.');

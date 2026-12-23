@@ -22,6 +22,43 @@ function optionalText(value, label, maxLength = 240) {
   return text;
 }
 
+function personName(value, label, optional = false) {
+  const text = optional ? optionalText(value, label) : requiredText(value, label);
+  if (text && !/^[\p{L}\p{M}]+(?:[ -][\p{L}\p{M}]+)*$/u.test(text)) {
+    fail(`${label} may contain letters, spaces, and hyphens only.`);
+  }
+  return text;
+}
+
+function phoneValue(value, label) {
+  const phone = optionalText(value, label, 40);
+  if (phone && !/^\+?[0-9][0-9 ()-]*$/.test(phone)) {
+    fail(`${label} may contain digits, spaces, parentheses, hyphens, and one leading plus only.`);
+  }
+  return phone;
+}
+
+function optionalEmail(value, label) {
+  const email = optionalText(value, label, 254).toLowerCase();
+  if (email && !EMAIL_PATTERN.test(email)) fail(`Enter a valid ${label.toLowerCase()}.`);
+  return email;
+}
+
+function dateValue(value, label) {
+  const date = optionalText(value, label, 10);
+  if (!date) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) fail(`${label} must be a valid date.`);
+  const [, year, month, day] = match;
+  const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (parsed.getUTCFullYear() !== Number(year)
+    || parsed.getUTCMonth() !== Number(month) - 1
+    || parsed.getUTCDate() !== Number(day)) {
+    fail(`${label} must be a valid date.`);
+  }
+  return date;
+}
+
 function positiveId(value, label = 'Record') {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id < 1) fail(`${label} is invalid.`);
@@ -84,7 +121,7 @@ function getBootstrapStatus(db) {
   return { needsSetup: userCount === 0, schoolName, logos };
 }
 
-function validateLogo(input, label, required = false) {
+function validateImage(input, label, required = false) {
   if (!input || input.data === undefined || input.data === null) {
     if (required) fail(`${label} is required.`);
     return null;
@@ -103,6 +140,11 @@ function validateLogo(input, label, required = false) {
         : '';
   if (!mimeType) fail(`${label} must be a PNG, JPEG, or WebP image.`);
   return { data, mimeType };
+}
+
+function imageDataUrl(row) {
+  if (!row.photo_data || !row.photo_mime_type) return null;
+  return `data:${row.photo_mime_type};base64,${Buffer.from(row.photo_data).toString('base64')}`;
 }
 
 function saveLogo(db, kind, logo) {
@@ -125,13 +167,13 @@ function createInitialAdmin(db, input = {}) {
   if (db.prepare('SELECT COUNT(*) AS count FROM users').get().count !== 0) {
     fail('Initial administrator setup has already been completed.');
   }
-  const name = requiredText(input.name, 'Administrator name');
+  const name = personName(input.name, 'Administrator name');
   const email = emailValue(input.email);
   const password = passwordValue(input.password);
   if (input.password !== input.confirmPassword) fail('Passwords do not match.');
   const schoolName = requiredText(input.schoolName, 'School name');
-  const primaryLogo = validateLogo(input.primaryLogo, 'Primary school logo', true);
-  const secondaryLogo = validateLogo(input.secondaryLogo, 'Second school logo');
+  const primaryLogo = validateImage(input.primaryLogo, 'Primary school logo', true);
+  const secondaryLogo = validateImage(input.secondaryLogo, 'Second school logo');
   const credentials = hashPassword(password);
 
   const create = db.transaction(() => {
@@ -148,8 +190,8 @@ function createInitialAdmin(db, input = {}) {
 }
 
 function setSchoolLogos(db, input = {}) {
-  const primaryLogo = validateLogo(input.primaryLogo, 'Primary school logo');
-  const secondaryLogo = validateLogo(input.secondaryLogo, 'Second school logo');
+  const primaryLogo = validateImage(input.primaryLogo, 'Primary school logo');
+  const secondaryLogo = validateImage(input.secondaryLogo, 'Second school logo');
   if (!primaryLogo && !secondaryLogo) fail('Select at least one logo to update.');
   const save = db.transaction(() => {
     saveLogo(db, 'primary', primaryLogo);
@@ -207,20 +249,31 @@ function getDashboard(db, user) {
 }
 
 function listAdmissions(db) {
-  return db.prepare('SELECT * FROM admissions ORDER BY created_at DESC, id DESC').all();
+  return db.prepare('SELECT * FROM admissions ORDER BY created_at DESC, id DESC').all()
+    .map((row) => ({ ...row, photo: imageDataUrl(row) }));
 }
 
 function admissionValues(input) {
   return {
-    firstName: requiredText(input.firstName, 'First name'),
-    lastName: requiredText(input.lastName, 'Last name'),
-    otherNames: optionalText(input.otherNames, 'Other names'),
+    firstName: personName(input.firstName, 'First name'),
+    lastName: personName(input.lastName, 'Last name'),
+    otherNames: personName(input.otherNames, 'Other names', true),
     gender: optionalText(input.gender, 'Gender', 30),
-    dateOfBirth: optionalText(input.dateOfBirth, 'Date of birth', 10),
+    dateOfBirth: dateValue(input.dateOfBirth, 'Date of birth'),
     className: requiredText(input.className, 'Class'),
-    guardianName: optionalText(input.guardianName, 'Guardian name'),
-    guardianPhone: optionalText(input.guardianPhone, 'Guardian phone', 40),
-    address: optionalText(input.address, 'Address', 500)
+    schoolYear: optionalText(input.schoolYear, 'School year', 20),
+    admissionDate: dateValue(input.admissionDate, 'Admission date'),
+    guardianName: personName(input.guardianName, 'Guardian name', true),
+    guardianPhone: phoneValue(input.guardianPhone, 'Guardian phone'),
+    motherName: personName(input.motherName, "Mother's name", true),
+    motherPhone: phoneValue(input.motherPhone, "Mother's phone"),
+    motherResidence: optionalText(input.motherResidence, "Mother's residence", 500),
+    fatherName: personName(input.fatherName, "Father's name", true),
+    fatherPhone: phoneValue(input.fatherPhone, "Father's phone"),
+    fatherResidence: optionalText(input.fatherResidence, "Father's residence", 500),
+    parentEmail: optionalEmail(input.parentEmail, 'parent email'),
+    address: optionalText(input.address, 'Address', 500),
+    photo: validateImage(input.photo, 'Applicant photo')
   };
 }
 
@@ -230,10 +283,18 @@ function saveAdmission(db, input = {}) {
     const result = db.prepare(`
       INSERT INTO admissions (
         application_no, first_name, last_name, other_names, gender, date_of_birth,
-        class_name, guardian_name, guardian_phone, address
+        class_name, guardian_name, guardian_phone, address, school_year, admission_date,
+        mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
+        parent_email, photo_mime_type, photo_data
       ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
-        @className, @guardianName, @guardianPhone, @address)
-    `).run(values);
+        @className, @guardianName, @guardianPhone, @address, @schoolYear, @admissionDate,
+        @motherName, @motherPhone, @motherResidence, @fatherName, @fatherPhone, @fatherResidence,
+        @parentEmail, @photoMimeType, @photoData)
+    `).run({
+      ...values,
+      photoMimeType: values.photo?.mimeType || '',
+      photoData: values.photo?.data || null
+    });
     const id = Number(result.lastInsertRowid);
     const applicationNo = `ADM-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
     db.prepare('UPDATE admissions SET application_no = ? WHERE id = ?').run(applicationNo, id);
@@ -255,8 +316,10 @@ function setAdmissionStatus(db, input = {}) {
       const result = db.prepare(`
         INSERT INTO students (
           admission_id, student_no, first_name, last_name, other_names, gender, date_of_birth,
-          class_name, guardian_name, guardian_phone, address
-        ) VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          class_name, guardian_name, guardian_phone, address, school_year, admission_date,
+          mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
+          parent_email, photo_mime_type, photo_data
+        ) VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         admission.first_name,
@@ -267,7 +330,18 @@ function setAdmissionStatus(db, input = {}) {
         admission.class_name,
         admission.guardian_name,
         admission.guardian_phone,
-        admission.address
+        admission.address,
+        admission.school_year,
+        admission.admission_date,
+        admission.mother_name,
+        admission.mother_phone,
+        admission.mother_residence,
+        admission.father_name,
+        admission.father_phone,
+        admission.father_residence,
+        admission.parent_email,
+        admission.photo_mime_type,
+        admission.photo_data
       );
       studentId = Number(result.lastInsertRowid);
       db.prepare('UPDATE students SET student_no = ? WHERE id = ?')
@@ -279,30 +353,34 @@ function setAdmissionStatus(db, input = {}) {
 }
 
 function listStudents(db) {
-  return db.prepare('SELECT * FROM students ORDER BY deleted_at IS NOT NULL, last_name COLLATE NOCASE, first_name COLLATE NOCASE').all();
+  return db.prepare('SELECT * FROM students ORDER BY deleted_at IS NOT NULL, last_name COLLATE NOCASE, first_name COLLATE NOCASE').all()
+    .map((row) => ({ ...row, photo: imageDataUrl(row) }));
 }
 
 function studentValues(input) {
+  const photo = input.photo ? validateImage(input.photo, 'Student photo') : null;
   return {
     studentNo: optionalText(input.studentNo, 'Student number', 40),
-    firstName: requiredText(input.firstName, 'First name'),
-    lastName: requiredText(input.lastName, 'Last name'),
-    otherNames: optionalText(input.otherNames, 'Other names'),
+    firstName: personName(input.firstName, 'First name'),
+    lastName: personName(input.lastName, 'Last name'),
+    otherNames: personName(input.otherNames, 'Other names', true),
     gender: optionalText(input.gender, 'Gender', 30),
-    dateOfBirth: optionalText(input.dateOfBirth, 'Date of birth', 10),
+    dateOfBirth: dateValue(input.dateOfBirth, 'Date of birth'),
     className: requiredText(input.className, 'Class'),
     schoolYear: optionalText(input.schoolYear, 'School year', 20),
-    admissionDate: optionalText(input.admissionDate, 'Admission date', 10),
-    guardianName: optionalText(input.guardianName, 'Guardian name'),
-    guardianPhone: optionalText(input.guardianPhone, 'Guardian phone', 40),
-    motherName: optionalText(input.motherName, 'Mother name'),
-    motherPhone: optionalText(input.motherPhone, 'Mother phone', 40),
+    admissionDate: dateValue(input.admissionDate, 'Admission date'),
+    guardianName: personName(input.guardianName, 'Guardian name', true),
+    guardianPhone: phoneValue(input.guardianPhone, 'Guardian phone'),
+    motherName: personName(input.motherName, 'Mother name', true),
+    motherPhone: phoneValue(input.motherPhone, 'Mother phone'),
     motherResidence: optionalText(input.motherResidence, 'Mother residence', 500),
-    fatherName: optionalText(input.fatherName, 'Father name'),
-    fatherPhone: optionalText(input.fatherPhone, 'Father phone', 40),
+    fatherName: personName(input.fatherName, 'Father name', true),
+    fatherPhone: phoneValue(input.fatherPhone, 'Father phone'),
     fatherResidence: optionalText(input.fatherResidence, 'Father residence', 500),
-    parentEmail: optionalText(input.parentEmail, 'Parent email', 254),
-    address: optionalText(input.address, 'Address', 500)
+    parentEmail: optionalEmail(input.parentEmail, 'parent email'),
+    address: optionalText(input.address, 'Address', 500),
+    photo,
+    photoCleared: input.photoCleared === true || input.photoCleared === 'true'
   };
 }
 
@@ -319,9 +397,18 @@ function saveStudent(db, input = {}) {
         guardian_name = @guardianName, guardian_phone = @guardianPhone,
         mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
         father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
-        parent_email = @parentEmail, address = @address, updated_at = CURRENT_TIMESTAMP
+        parent_email = @parentEmail, address = @address,
+        photo_mime_type = CASE WHEN @photoCleared THEN '' WHEN @photoData IS NOT NULL THEN @photoMimeType ELSE photo_mime_type END,
+        photo_data = CASE WHEN @photoCleared THEN NULL WHEN @photoData IS NOT NULL THEN @photoData ELSE photo_data END,
+        updated_at = CURRENT_TIMESTAMP
       WHERE id = @id
-    `).run({ ...values, studentNo: values.studentNo || existing.student_no, id });
+    `).run({
+      ...values,
+      studentNo: values.studentNo || existing.student_no,
+      photoMimeType: values.photo?.mimeType || '',
+      photoData: values.photo?.data || null,
+      id
+    });
     if (result.changes === 0) fail('Student was not found.');
     return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
   }
@@ -332,12 +419,16 @@ function saveStudent(db, input = {}) {
         student_no, first_name, last_name, other_names, gender, date_of_birth,
         class_name, school_year, admission_date, guardian_name, guardian_phone,
         mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
-        parent_email, address
+        parent_email, address, photo_mime_type, photo_data
       ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
         @className, @schoolYear, @admissionDate, @guardianName, @guardianPhone,
         @motherName, @motherPhone, @motherResidence, @fatherName, @fatherPhone, @fatherResidence,
-        @parentEmail, @address)
-    `).run(values);
+        @parentEmail, @address, @photoMimeType, @photoData)
+    `).run({
+      ...values,
+      photoMimeType: values.photo?.mimeType || '',
+      photoData: values.photo?.data || null
+    });
     const id = Number(result.lastInsertRowid);
     const studentNo = values.studentNo || `9AS-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
     db.prepare('UPDATE students SET student_no = ? WHERE id = ?').run(studentNo, id);
@@ -380,6 +471,10 @@ function getSchoolSetupData(db) {
 
 function saveSchoolClass(db, input = {}) {
   const name = requiredText(input.name, 'Class name', 80);
+  const duplicate = db.prepare(`
+    SELECT id FROM school_classes WHERE name = ? COLLATE NOCASE AND id != COALESCE(?, -1)
+  `).get(name, input.id ? positiveId(input.id, 'Class') : null);
+  if (duplicate) fail('This class already exists.');
   if (input.id) {
     const id = positiveId(input.id, 'Class');
     const result = db.prepare('UPDATE school_classes SET name = ? WHERE id = ?').run(name, id);
@@ -715,7 +810,7 @@ function createUser(db, actor, input = {}) {
   if (actor.role !== 'super_admin' && input.role === 'administrator') {
     fail('Only the super administrator can create another administrator.');
   }
-  const name = requiredText(input.name, 'Name');
+  const name = personName(input.name, 'Name');
   const email = emailValue(input.email);
   const password = passwordValue(input.password);
   const role = input.role === 'administrator' && actor.role === 'super_admin' ? 'administrator' : 'staff';
@@ -802,6 +897,7 @@ module.exports = {
   createInvoice,
   createUser,
   getAcademics,
+  getAdministratorData,
   getBootstrapStatus,
   getDashboard,
   getFinance,

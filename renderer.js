@@ -48,10 +48,14 @@ function readFormValues(form) {
   return values;
 }
 
-async function readLogo(file) {
+async function readImage(file) {
   if (!file) return null;
-  if (file.size > 2 * 1024 * 1024) throw new Error('Logo images must be smaller than 2 MB.');
+  if (file.size > 2 * 1024 * 1024) throw new Error('Images must be smaller than 2 MB.');
   return { name: file.name, data: new Uint8Array(await file.arrayBuffer()) };
+}
+
+function savedLoginEmail() {
+  return localStorage.getItem('9as-login-email') || '';
 }
 
 const portalEnvironment = {
@@ -64,7 +68,8 @@ const portalEnvironment = {
   get portals() { return PORTALS; },
   call,
   notify,
-  readLogo,
+  readImage,
+  readLogo: readImage,
   reload: loadPage,
   closeModal() { modalRoot.innerHTML = ''; },
   render() { renderPage(); }
@@ -77,12 +82,8 @@ function showAuth(needsSetup, defaultEmail = '') {
     <h3>School logos</h3>
     <p>Upload your school logo. A second logo is optional.</p>
     <div class="form-grid">
-      <div class="field"><label for="primaryLogo">First school logo *</label>
-        <input id="primaryLogo" name="primaryLogo" type="file" accept="image/png,image/jpeg,image/webp" required>
-        <img id="logo-preview-primary" class="logo-preview is-hidden" alt="Primary school logo preview"></div>
-      <div class="field"><label for="secondaryLogo">Second school logo (optional)</label>
-        <input id="secondaryLogo" name="secondaryLogo" type="file" accept="image/png,image/jpeg,image/webp">
-        <img id="logo-preview-secondary" class="logo-preview is-hidden" alt="Second school logo preview"></div>
+      ${ui.imageField('First school logo', 'primaryLogo', '', { required: true })}
+      ${ui.imageField('Second school logo (optional)', 'secondaryLogo')}
     </div><p class="logo-help">Use PNG, JPEG, or WebP images, up to 2 MB each.</p>
   </section>` : '';
   const licenseText = state.license
@@ -102,7 +103,7 @@ function showAuth(needsSetup, defaultEmail = '') {
       <form data-form="setup">
         <div class="form-grid">
           ${ui.textField('School name', 'schoolName', '', { required: true, full: true })}
-          ${ui.textField('Super Admin name', 'name', '', { required: true, full: true })}
+          ${ui.textField('Super Admin name', 'name', '', { required: true, full: true, sanitize: 'person-name' })}
           ${ui.textField('Email address', 'email', '', { type: 'email', required: true, full: true })}
           ${ui.textField('Password (at least 10 characters)', 'password', '', { type: 'password', required: true, full: true })}
           ${ui.textField('Confirm password', 'confirmPassword', '', { type: 'password', required: true, full: true })}
@@ -113,7 +114,9 @@ function showAuth(needsSetup, defaultEmail = '') {
       <form data-form="login"><div class="form-grid">
         ${ui.textField('Email address', 'email', defaultEmail, { type: 'email', required: true, full: true })}
         ${ui.textField('Password', 'password', '', { type: 'password', required: true, full: true })}
-      </div><div class="form-actions"><button class="button" type="submit">Sign in</button></div></form>`}
+      </div><label class="remember-email"><input type="checkbox" name="rememberEmail" ${defaultEmail ? 'checked' : ''}>
+        Remember email on this computer</label>
+      <div class="form-actions"><button class="button" type="submit">Sign in</button></div></form>`}
     <footer class="app-footer auth-footer">
       <span>A Product of Tac Tech Multimedia</span>
       <span>Contact Support: <strong>0240 443 532</strong></span>
@@ -258,8 +261,8 @@ async function handleSubmit(form) {
   const formType = form.dataset.form;
   const values = readFormValues(form);
   if (formType === 'setup') {
-    values.primaryLogo = await readLogo(form.elements.primaryLogo.files[0]);
-    values.secondaryLogo = await readLogo(form.elements.secondaryLogo.files[0]);
+    values.primaryLogo = await readImage(form.elements.primaryLogo.files[0]);
+    values.secondaryLogo = await readImage(form.elements.secondaryLogo.files[0]);
     await call(window.nineAs.setupAdmin, values);
     notify('School profile and Super Admin account created. Sign in to continue.');
     showAuth(false, values.email);
@@ -267,6 +270,8 @@ async function handleSubmit(form) {
   }
   if (formType === 'login') {
     state.user = await call(window.nineAs.login, values);
+    if (values.rememberEmail === 'on') localStorage.setItem('9as-login-email', values.email.trim());
+    else localStorage.removeItem('9as-login-email');
     state.license = await call(window.nineAs.licenseStatus).catch((error) => {
       console.error('Unable to read license status:', error);
       return {
@@ -303,11 +308,38 @@ async function handleClick(event) {
       state.data = null;
       state.branding = { logos: {} };
       state.page = 'dashboard';
-      showAuth(false);
+      showAuth(false, savedLoginEmail());
       return;
     }
     if (action === 'close-modal') {
       modalRoot.innerHTML = '';
+      return;
+    }
+    if (action === 'toggle-password') {
+      const input = target.closest('form')?.elements.namedItem(target.dataset.target);
+      if (!(input instanceof HTMLInputElement)) return;
+      const visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password';
+      target.textContent = visible ? 'Hide' : 'Show';
+      target.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} ${input.labels?.[0]?.textContent || 'password'}`);
+      target.setAttribute('aria-pressed', String(visible));
+      return;
+    }
+    if (action === 'clear-image') {
+      const form = target.closest('form');
+      const input = form?.elements.namedItem(target.dataset.target);
+      const cleared = form?.elements.namedItem(`${target.dataset.target}Cleared`);
+      const preview = document.getElementById(`preview-${target.dataset.target}`);
+      if (input instanceof HTMLInputElement && cleared instanceof HTMLInputElement) {
+        input.value = '';
+        cleared.value = 'true';
+      }
+      if (preview instanceof HTMLImageElement) {
+        if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
+        preview.removeAttribute('src');
+        preview.classList.add('is-hidden');
+      }
+      target.classList.add('is-hidden');
       return;
     }
     if (action === 'backdrop-close' && event.target === target) {
@@ -343,6 +375,14 @@ function attachFormHandler(root) {
 
 function attachSearchHandler(root) {
   root.addEventListener('input', (event) => {
+    const sanitizedInput = event.target.closest('[data-sanitize]');
+    if (sanitizedInput) {
+      if (sanitizedInput.dataset.sanitize === 'person-name') {
+        sanitizedInput.value = sanitizedInput.value.replace(/[^\p{L}\p{M} -]/gu, '').replace(/ {2,}/g, ' ');
+      } else if (sanitizedInput.dataset.sanitize === 'phone') {
+        sanitizedInput.value = sanitizedInput.value.replace(/[^\d+() -]/g, '').replace(/(?!^)\+/g, '');
+      }
+    }
     const filter = event.target.closest('[data-filter]');
     if (!filter) return;
     const query = filter.value.trim().toLowerCase();
@@ -364,19 +404,31 @@ function initialize() {
   appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.changeMockNumber?.(event));
   modalRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
   attachSearchHandler(appRoot);
+  attachSearchHandler(authRoot);
   attachSearchHandler(modalRoot);
-  authRoot.addEventListener('change', (event) => {
-    const input = event.target.closest('input[type="file"][name="primaryLogo"], input[type="file"][name="secondaryLogo"]');
+  const attachImagePreview = (root) => root.addEventListener('change', (event) => {
+    const input = event.target.closest('input[type="file"][data-image-preview]');
     if (!input) return;
-    const preview = document.getElementById(input.name === 'primaryLogo' ? 'logo-preview-primary' : 'logo-preview-secondary');
+    const preview = document.getElementById(`preview-${input.name}`);
+    const removeButton = input.closest('.image-upload')?.querySelector('[data-action="clear-image"]');
+    const cleared = input.form?.elements.namedItem(`${input.name}Cleared`);
     const file = input.files[0];
     if (!file || !preview) {
-      if (preview) preview.classList.add('is-hidden');
+      preview?.classList.add('is-hidden');
       return;
     }
+    if (file.size > 2 * 1024 * 1024) {
+      input.value = '';
+      notify('Images must be smaller than 2 MB.', 'error');
+      return;
+    }
+    if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
     preview.src = URL.createObjectURL(file);
     preview.classList.remove('is-hidden');
+    removeButton?.classList.remove('is-hidden');
+    if (cleared) cleared.value = 'false';
   });
+  [authRoot, appRoot, modalRoot].forEach(attachImagePreview);
 
   Promise.all([
     call(window.nineAs.bootstrapStatus),
@@ -392,7 +444,7 @@ function initialize() {
     state.schoolName = setup.schoolName || '';
     state.license = license;
     if (setup.needsSetup) showAuth(true);
-    else showAuth(false);
+    else showAuth(false, savedLoginEmail());
   }).catch((error) => {
     authRoot.innerHTML = `<section class="auth-card"><h2>9As could not start</h2>
       <p class="auth-copy">${ui.escape(error.message)}</p></section>`;

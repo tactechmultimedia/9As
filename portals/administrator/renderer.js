@@ -52,8 +52,8 @@
             </div><div class="form-actions"><button class="button" type="submit">Save school name</button></div></form>
             <form data-form="school-logos" data-portal="administrator" class="school-logo-form">
               <div class="form-grid">
-                ${ui.textField('Replace primary school logo', 'primaryLogo', '', { type: 'file', accept: 'image/png,image/jpeg,image/webp' })}
-                ${ui.textField('Replace second school logo', 'secondaryLogo', '', { type: 'file', accept: 'image/png,image/jpeg,image/webp' })}
+                ${ui.imageField('Replace primary school logo', 'primaryLogo')}
+                ${ui.imageField('Replace second school logo', 'secondaryLogo')}
               </div><p class="muted">PNG, JPEG, or WebP; maximum 2 MB per image. Leave a field empty to keep its current logo.</p>
               <div class="form-actions"><button class="button secondary" type="submit">Save logos</button></div>
             </form>
@@ -82,7 +82,7 @@
       <section class="panel"><div class="panel-head"><div><h3>Create a user</h3><p>Tutor access requires at least one class and subject assignment.</p></div></div>
         <div class="panel-body"><form data-form="user-create" data-portal="administrator">
           <div class="form-grid">
-            ${ui.textField('Full name', 'name', '', { required: true })}
+            ${ui.textField('Full name', 'name', '', { required: true, sanitize: 'person-name' })}
             ${ui.textField('Email address', 'email', '', { type: 'email', required: true })}
             ${ui.textField('Temporary password (10+ characters)', 'password', '', { type: 'password', required: true })}
             ${env.user.role === 'super_admin'
@@ -113,8 +113,8 @@
       env.state.schoolName = result.schoolName;
       env.notify('School name updated.');
     } else if (formType === 'school-logos') {
-      const primaryLogo = await env.readLogo(form.elements.primaryLogo.files[0]);
-      const secondaryLogo = await env.readLogo(form.elements.secondaryLogo.files[0]);
+      const primaryLogo = await env.readImage(form.elements.primaryLogo.files[0]);
+      const secondaryLogo = await env.readImage(form.elements.secondaryLogo.files[0]);
       await env.call(window.nineAs.saveSchoolLogos, { primaryLogo, secondaryLogo });
       env.state.branding = await env.call(window.nineAs.schoolBranding);
       env.notify('School logos updated.');
