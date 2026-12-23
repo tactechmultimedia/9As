@@ -4,7 +4,7 @@
 
 ## What is included
 
-- **First-run setup:** creates the local database, prompts for a primary and optional second school logo, and creates the first Super Admin account. School logos are stored as image data in SQLite; the Tac Tech logo is used only for 9As company branding and the Windows app icon.
+- **First-run setup:** creates the local database, prompts for a primary and optional second school logo, and creates the first Super Admin account. School logos are stored as image data in SQLite; `assets/logo.png` is used for 9As application branding and the Windows app icon.
 - **Admissions:** register applicants and accept or reject applications. Accepting an application creates a student record and unique student number.
 - **Students:** maintain learner and family contact details, class placement, academic year, and admission date; search, filter, deactivate, archive, and restore student records.
 - **Academics:** manage academic terms and subjects, set the current term, and save scores and remarks by student, term, and subject.
