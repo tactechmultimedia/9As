@@ -4,6 +4,7 @@ const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   bootstrapStatus: invoke('app:bootstrap-status'),
+  licenseStatus: invoke('app:license-status'),
   schoolSetupData: invoke('app:school-setup-data'),
   schoolBranding: invoke('app:school-branding'),
   setupAdmin: invoke('auth:setup-admin'),
@@ -12,6 +13,9 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   currentUser: invoke('app:current-user'),
   dashboard: invoke('dashboard:get'),
   saveSchoolLogos: invoke('school:save-logos'),
+  exportLicenseRequest: invoke('license:export-request'),
+  importLicense: invoke('license:import'),
+  backupSchoolDatabase: invoke('school:backup'),
   saveSchoolClass: invoke('school:save-class'),
   admissions: Object.freeze({
     list: invoke('admissions:list'),

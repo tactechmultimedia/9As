@@ -3,6 +3,7 @@ name: Build Windows installer
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -23,6 +24,14 @@ jobs:
         run: npm ci
       - name: Run tests
         run: npm test
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag $env:GITHUB_REF_NAME does not match package version $version."
+          }
       - name: Verify Windows signing certificate
         shell: pwsh
         env:
@@ -85,3 +94,64 @@ jobs:
           name: 9as-windows-installer
           path: dist/*.exe
           if-no-files-found: error
+
+  deploy-updates:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Download signed installer
+        uses: actions/download-artifact@v4
+        with:
+          name: 9as-windows-installer
+          path: hosting/updates
+      - name: Prepare update manifest and Firebase target
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          if [ -z "$FIREBASE_PROJECT_ID" ]; then
+            echo "::error::Set the FIREBASE_PROJECT_ID repository variable before creating a release tag."
+            exit 1
+          fi
+          version="$(node -p "require('./package.json').version")"
+          installer="$(find hosting/updates -maxdepth 1 -type f -name '*.exe' -print -quit)"
+          if [ -z "$installer" ]; then
+            echo "::error::The signed Windows installer artifact was not found."
+            exit 1
+          fi
+          mv "$installer" "hosting/updates/9as-${version}-setup.exe"
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const version = require('./package.json').version;
+          const manifest = {
+            version,
+            downloadUrl: `https://nineace.web.app/updates/9as-${version}-setup.exe`,
+            releaseNotes: `9As ${version} release.`
+          };
+          fs.writeFileSync('hosting/updates/latest.json', `${JSON.stringify(manifest, null, 2)}\n`);
+          fs.writeFileSync('.firebaserc', `${JSON.stringify({
+            projects: { default: process.env.FIREBASE_PROJECT_ID },
+            targets: {
+              [process.env.FIREBASE_PROJECT_ID]: {
+                hosting: { updates: ['nineace'] }
+              }
+            }
+          }, null, 2)}\n`);
+          NODE
+      - name: Validate Firebase credentials
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Set the FIREBASE_SERVICE_ACCOUNT repository secret before creating a release tag."
+            exit 1
+          fi
+      - name: Deploy production updates to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live
+          target: updates

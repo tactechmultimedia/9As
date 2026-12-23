@@ -58,6 +58,29 @@ npm run dist:win
 
 The NSIS installer is written to `dist/`. The included GitHub Actions workflow runs tests and builds an installer on pushes to `main` or `master` and on manual workflow dispatch; download the `9as-windows-installer` artifact from the completed workflow.
 
+## Offline license and update releases
+
+The app starts a 14-day trial on first launch. A signed license is annual and costs **GH₵200 per computer**. Licenses are bound to a device fingerprint. After expiry, the app provides a 14-day renewal grace period; after that, ordinary database changes are blocked, but school records remain readable and can still be backed up. If the first Super Admin setup has not yet been completed, that one-time setup remains available so the school can sign in and import a license. License state is stored in the per-user app-data folder, separately from `9as.sqlite`. A valid license can be imported from the Administrator portal while the app is read-only.
+
+To issue a license offline:
+
+1. Keep the Ed25519 private key outside this repository, protected by restrictive file permissions and a secure backup. It is separate from the Windows code-signing certificate. The app contains only `src/license-public.pem`; never upload or share the private key. Losing it requires a new app build with a replacement public key.
+2. In the school app, open **Administrator → License and data backup → Export activation request**. The JSON request contains the school name, app version, a device identifier, and request time; it contains no student data.
+3. On the trusted computer holding the private key, issue a license from the project directory:
+
+   ```sh
+   node tools/issue-license.js /path/to/activation-request.json /path/to/school-license.json
+   ```
+
+   The command uses `~/.local/share/9as-license/9as-license-private.pem` by default. To use a different protected path, set `NINEAS_LICENSE_PRIVATE_KEY` for that command.
+4. Return `school-license.json` to the school and import it in the Administrator portal. Keep a manual record of annual payments and the one included device transfer per school per year; the offline issuer cannot centrally enforce transfers or revoke an already issued license.
+
+The offline license check detects invalid signatures, a different device fingerprint, expired licenses, and obvious clock rollback. License-state data is encrypted with the operating system where Electron's secure storage is available. Offline enforcement is a deterrent, not tamper-proof DRM: a determined user with control of the computer can alter local files or the application. No license or update check sends student records to a server. Online license revocation and centralized transfer enforcement are not included.
+
+The app checks `https://nineace.web.app/updates/latest.json` at most once per 24 hours. If a newer version is available, the user can open its HTTPS installer link in a browser; installation is never automatic. The SQLite database remains under the user's app-data directory, outside the installation folder.
+
+To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.1`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
+
 ## Windows code signing
 
 The GitHub Actions workflow requires a Windows code-signing PFX and fails rather than producing an unsigned installer when its signing secrets are missing. A self-signed certificate can sign the installer, but it is not automatically trusted by Windows. The workflow trusts its public certificate only on the temporary CI runner for signature verification; each school computer must separately trust the public certificate.
@@ -112,7 +135,7 @@ Before installing 9As on a Windows computer, verify the certificate's SHA-256 fi
 
 ## Local data and account notes
 
-The SQLite database is stored outside the installation directory, so installing or upgrading the app does not replace the database file. App updates may apply additive schema migrations on first launch, but do not delete school records. App version `1.0.0` is the current release. Keep a separate backup of `9as.sqlite` while 9As is closed. The initial Super Admin password cannot be recovered from the app; protect it and create additional accounts with only the portal access they need.
+The SQLite database is stored outside the installation directory, so installing or upgrading the app does not replace the database file. App updates may apply additive schema migrations on first launch, but do not delete school records. The Administrator portal can create a consistent SQLite backup while the app is open. The initial Super Admin password cannot be recovered from the app; protect it and create additional accounts with only the portal access they need.
 
 The app is intended for one computer at a time. This release does not synchronize records between computers or include online parent/student portals.
 

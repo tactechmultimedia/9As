@@ -7,4 +7,6 @@ release/
 *.pfx
 *.p12
 *.key
+9as-license-*.json
+*-license.json
 .DS_Store

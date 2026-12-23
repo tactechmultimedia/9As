@@ -10,6 +10,17 @@
   ];
 
   function render(data, env) {
+    const license = env.license || { status: 'unavailable', canWrite: false, message: 'License status unavailable.' };
+    const licenseEndDate = license.expiresAt || license.trialEndsAt;
+    const licenseStatusLabel = {
+      trial: 'Free trial',
+      active: 'Active',
+      grace: 'Renewal grace',
+      expired: 'Read-only',
+      invalid: 'License invalid',
+      clock_rollback: 'Date check required',
+      unavailable: 'Unavailable'
+    }[license.status] || license.status;
     const availablePortals = env.portals.filter((portal) => env.user.role === 'super_admin'
       || env.user.permissions.includes(portal.id));
     const users = data.users.map((user) => {
@@ -55,6 +66,19 @@
           </form><div class="class-tags">${classRows}</div></div>
         </section>
       </div>
+      <section class="panel license-panel"><div class="panel-head"><div><h3>License and data backup</h3>
+        <p>GH₵200 per computer per year after the 14-day free trial.</p></div>
+        <span class="badge ${license.canWrite ? 'active' : 'inactive'}">${ui.escape(licenseStatusLabel)}</span></div>
+        <div class="panel-body"><p class="license-message">${ui.escape(license.message)}</p>
+          ${licenseEndDate ? `<p class="muted">Valid through: ${ui.escape(new Date(licenseEndDate).toLocaleDateString('en-GH'))}</p>` : ''}
+          ${Number.isInteger(license.daysRemaining) ? `<p class="muted">${license.daysRemaining} day${license.daysRemaining === 1 ? '' : 's'} remaining.</p>` : ''}
+          <div class="license-actions">
+            <button class="button" type="button" data-action="export-license-request">Export activation request</button>
+            <button class="button secondary" type="button" data-action="import-license">Import license file</button>
+            <button class="button secondary" type="button" data-action="backup-school-database">Back up school database</button>
+          </div>
+          <p class="muted">Activation requests contain the school name, app version, and a device identifier only. Student records are never sent.</p>
+        </div></section>
       <section class="panel"><div class="panel-head"><div><h3>Create a user</h3><p>Tutor access requires at least one class and subject assignment.</p></div></div>
         <div class="panel-body"><form data-form="user-create" data-portal="administrator">
           <div class="form-grid">
@@ -135,6 +159,25 @@
   }
 
   async function click(action, target, env) {
+    if (action === 'export-license-request') {
+      const result = await env.call(window.nineAs.exportLicenseRequest);
+      if (result) env.notify(`Activation request saved to ${result.filePath}.`);
+      return true;
+    }
+    if (action === 'import-license') {
+      const license = await env.call(window.nineAs.importLicense);
+      if (license) {
+        env.state.license = license;
+        env.notify(license.message, license.canWrite ? 'success' : 'error');
+        await env.reload('administrator');
+      }
+      return true;
+    }
+    if (action === 'backup-school-database') {
+      const backup = await env.call(window.nineAs.backupSchoolDatabase);
+      if (backup) env.notify(`School database backed up to ${backup.filePath}.`);
+      return true;
+    }
     if (action === 'edit-user') {
       const user = env.data.users.find((row) => row.id === Number(target.dataset.id));
       if (user) editUser(user, env);

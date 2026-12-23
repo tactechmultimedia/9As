@@ -13,7 +13,8 @@ const state = {
   branding: { logos: {} },
   setup: { classes: [] },
   page: 'dashboard',
-  data: null
+  data: null,
+  license: null
 };
 const authRoot = document.getElementById('auth-root');
 const appRoot = document.getElementById('app-root');
@@ -58,6 +59,7 @@ const portalEnvironment = {
   get user() { return state.user; },
   get state() { return state; },
   get setup() { return state.setup; },
+  get license() { return state.license; },
   get schoolName() { return state.schoolName; },
   get portals() { return PORTALS; },
   call,
@@ -83,9 +85,18 @@ function showAuth(needsSetup, defaultEmail = '') {
         <img id="logo-preview-secondary" class="logo-preview is-hidden" alt="Second school logo preview"></div>
     </div><p class="logo-help">Use PNG, JPEG, or WebP images, up to 2 MB each.</p>
   </section>` : '';
+  const licenseText = state.license
+    ? `${state.license.message}${needsSetup && !state.license.canWrite
+      ? ' Complete first-time setup to access license activation; other editing remains disabled.'
+      : ''}`
+    : '';
+  const licenseMessage = licenseText
+    ? `<p class="auth-license ${state.license.canWrite ? '' : 'read-only'}">${ui.escape(licenseText)}</p>`
+    : '';
   authRoot.innerHTML = `<section class="auth-card">
     <div class="auth-brand"><img src="./assets/logo.png" alt="Tac Tech Multimedia logo">
       <h1>9As</h1><p>Offline school management</p></div>
+    ${licenseMessage}
     ${needsSetup ? `<h2>Set up your school</h2>
       <p class="auth-copy">Create your school profile and first Super Admin account. This account can assign portal access to other users.</p>
       <form data-form="setup">
@@ -120,6 +131,42 @@ function renderFooter() {
     <span>Contact Support: <strong>0240 443 532</strong></span></footer>`;
 }
 
+function renderLicenseNotice() {
+  if (!state.license) return '';
+  if (state.license.canWrite && state.license.status !== 'trial' && state.license.status !== 'grace') return '';
+  const isReadOnly = !state.license.canWrite;
+  const canManageLicense = permittedPortals().some((portal) => portal.id === 'administrator');
+  const daysRemaining = Number.isInteger(state.license.daysRemaining)
+    ? ` ${state.license.daysRemaining} day${state.license.daysRemaining === 1 ? '' : 's'} remaining.`
+    : '';
+  const action = canManageLicense
+    ? '<button class="button secondary small" data-page="administrator">Manage license</button>'
+    : '<span>Contact Tac Tech Multimedia to renew or activate.</span>';
+  return `<section class="license-notice ${isReadOnly ? 'read-only' : 'trial'}" role="status">
+    <div><strong>${ui.escape(`${state.license.message}${daysRemaining}`)}</strong>
+      ${isReadOnly ? '<span>Your school records remain viewable and can be backed up.</span>' : ''}</div>${action}
+  </section>`;
+}
+
+function applyLicenseRestrictions() {
+  if (state.license?.canWrite !== false) return;
+  [appRoot, modalRoot].forEach((root) => {
+    root.querySelectorAll('form[data-form]').forEach((form) => {
+      form.querySelectorAll('input, select, textarea, button[type="submit"]').forEach((control) => {
+        control.disabled = true;
+      });
+    });
+  });
+  const writeActions = new Set([
+    'admission-status', 'new-admission', 'edit-student', 'student-status', 'student-delete',
+    'new-student', 'edit-term', 'edit-subject', 'new-invoice', 'record-payment',
+    'tutor-book-status', 'toggle-user'
+  ]);
+  appRoot.querySelectorAll('button[data-action]').forEach((button) => {
+    if (writeActions.has(button.dataset.action)) button.disabled = true;
+  });
+}
+
 function renderShell(content) {
   const title = state.page === 'dashboard' ? 'Overview' : PORTALS.find((portal) => portal.id === state.page)?.label || 'Overview';
   const nav = permittedPortals().map((portal) => `<button class="nav-link ${state.page === portal.id ? 'active' : ''}"
@@ -146,10 +193,11 @@ function renderShell(content) {
         <div class="user-meta"><strong>${ui.escape(state.user.name)}</strong><span>${ui.escape(state.user.role.replace('_', ' '))}</span></div>
         <button class="button secondary small" data-action="logout">Sign out</button></div>
     </header>
-    <main class="content">${content}</main>${renderFooter()}
+    <main class="content">${renderLicenseNotice()}${content}</main>${renderFooter()}
   </section>`;
   appRoot.classList.remove('is-hidden');
   authRoot.classList.add('is-hidden');
+  applyLicenseRestrictions();
 }
 
 function renderDashboard(data) {
@@ -219,6 +267,14 @@ async function handleSubmit(form) {
   }
   if (formType === 'login') {
     state.user = await call(window.nineAs.login, values);
+    state.license = await call(window.nineAs.licenseStatus).catch((error) => {
+      console.error('Unable to read license status:', error);
+      return {
+        status: 'invalid',
+        canWrite: false,
+        message: 'License status is unavailable. School records remain available; contact Tac Tech support.'
+      };
+    });
     state.branding = await call(window.nineAs.schoolBranding);
     state.schoolName = state.branding.schoolName;
     state.setup = await call(window.nineAs.schoolSetupData);
@@ -259,7 +315,10 @@ async function handleClick(event) {
       return;
     }
     const activePortal = window.NineAsPortals[state.page];
-    if (activePortal?.click && await activePortal.click(action, target, portalEnvironment)) return;
+    if (activePortal?.click && await activePortal.click(action, target, portalEnvironment)) {
+      applyLicenseRestrictions();
+      return;
+    }
   } catch (error) {
     notify(error.message, 'error');
   }
@@ -299,6 +358,7 @@ function initialize() {
   attachFormHandler(appRoot);
   attachFormHandler(modalRoot);
   appRoot.addEventListener('click', handleClick);
+  authRoot.addEventListener('click', handleClick);
   modalRoot.addEventListener('click', handleClick);
   appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
   appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.changeMockNumber?.(event));
@@ -318,8 +378,19 @@ function initialize() {
     preview.classList.remove('is-hidden');
   });
 
-  call(window.nineAs.bootstrapStatus).then((setup) => {
+  Promise.all([
+    call(window.nineAs.bootstrapStatus),
+    call(window.nineAs.licenseStatus).catch((error) => {
+      console.error('Unable to read license status:', error);
+      return {
+        status: 'invalid',
+        canWrite: false,
+        message: 'License status is unavailable. School records remain available; contact Tac Tech support.'
+      };
+    })
+  ]).then(([setup, license]) => {
     state.schoolName = setup.schoolName || '';
+    state.license = license;
     if (setup.needsSetup) showAuth(true);
     else showAuth(false);
   }).catch((error) => {

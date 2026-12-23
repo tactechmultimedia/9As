@@ -14,3 +14,17 @@
 .user-access-form .check-grid {
   min-width: 280px;
 }
+
+.license-message {
+  margin: 0 0 10px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.license-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 10px;
+}

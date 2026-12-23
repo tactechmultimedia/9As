@@ -1,14 +1,40 @@
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain } = require('electron');
+const fs = require('node:fs/promises');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
 const Database = require('better-sqlite3');
 const { initializeDatabase } = require('./src/database');
+const { createLicenseService } = require('./src/licensing');
+const { checkForUpdate } = require('./src/update-check');
 const store = require('./src/store');
+const packageInfo = require('./package.json');
 
 app.setName('9As');
 
 let db;
+let licenseService;
 const sessions = new Map();
 const portalNames = new Set(['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']);
+const mutatingChannels = new Set([
+  'auth:setup-admin',
+  'school:save-logos',
+  'admissions:save',
+  'admissions:set-status',
+  'students:save',
+  'students:set-status',
+  'students:set-deleted',
+  'academics:save-term',
+  'academics:save-subject',
+  'academics:save-record',
+  'finance:create-invoice',
+  'finance:record-payment',
+  'tutors:create-book',
+  'tutors:set-book-status',
+  'tutors:save-score',
+  'users:create',
+  'users:update',
+  'school:update-name',
+  'school:save-class'
+]);
 
 function createWindow() {
   const window = new BrowserWindow({
@@ -28,6 +54,7 @@ function createWindow() {
 
   window.loadFile(path.join(__dirname, 'index.html'));
   window.on('closed', () => sessions.delete(window.webContents.id));
+  return window;
 }
 
 function currentUser(event) {
@@ -53,6 +80,11 @@ function requirePortal(event, portal) {
 function register(name, callback) {
   ipcMain.handle(name, async (event, ...args) => {
     try {
+      const creatingFirstAdmin = name === 'auth:setup-admin' && store.getBootstrapStatus(db).needsSetup;
+      if (mutatingChannels.has(name) && !creatingFirstAdmin) {
+        const license = licenseService.getStatus();
+        if (!license.canWrite) throw new Error(license.message);
+      }
       return { ok: true, data: await callback(event, ...args) };
     } catch (error) {
       console.error(`IPC ${name}:`, error);
@@ -66,6 +98,7 @@ function register(name, callback) {
 
 function registerHandlers() {
   register('app:bootstrap-status', () => store.getBootstrapStatus(db));
+  register('app:license-status', () => licenseService.getStatus());
   register('app:school-setup-data', (event) => {
     currentUser(event);
     return store.getSchoolSetupData(db);
@@ -191,13 +224,101 @@ function registerHandlers() {
     requirePortal(event, 'administrator');
     return store.saveSchoolClass(db, input);
   });
+
+  register('license:export-request', async (event) => {
+    requirePortal(event, 'administrator');
+    const request = licenseService.createActivationRequest({
+      schoolName: store.getBootstrapStatus(db).schoolName,
+      appVersion: packageInfo.version
+    });
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Save 9As license activation request',
+      defaultPath: `9as-license-request-${request.schoolName.replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}.json`,
+      filters: [{ name: 'JSON files', extensions: ['json'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.writeFile(result.filePath, `${JSON.stringify(request, null, 2)}\n`, { mode: 0o600 });
+    return { filePath: result.filePath };
+  });
+  register('license:import', async (event) => {
+    requirePortal(event, 'administrator');
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Select a 9As license file',
+      properties: ['openFile'],
+      filters: [{ name: '9As license files', extensions: ['json'] }]
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const licenseFile = await fs.stat(result.filePaths[0]);
+    if (licenseFile.size > 32 * 1024) throw new Error('The license file is too large.');
+    const license = await fs.readFile(result.filePaths[0], 'utf8');
+    return licenseService.installLicense(license);
+  });
+  register('school:backup', async (event) => {
+    requirePortal(event, 'administrator');
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Back up 9As school database',
+      defaultPath: `9as-school-backup-${new Date().toISOString().slice(0, 10)}.sqlite`,
+      filters: [{ name: 'SQLite database', extensions: ['sqlite'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    if (path.resolve(result.filePath) === path.resolve(db.name)) {
+      throw new Error('Choose a different file from the active school database.');
+    }
+    await db.backup(result.filePath);
+    return { filePath: result.filePath };
+  });
 }
 
 app.whenReady().then(() => {
-  db = new Database(path.join(app.getPath('userData'), '9as.sqlite'));
+  const userDataPath = app.getPath('userData');
+  db = new Database(path.join(userDataPath, '9as.sqlite'));
   initializeDatabase(db);
+  const canEncryptLicenseState = safeStorage.isEncryptionAvailable();
+  if (!canEncryptLicenseState) {
+    console.warn('OS-backed license-state encryption is unavailable; license-state tamper resistance is reduced.');
+  }
+  licenseService = createLicenseService({
+    statePath: path.join(userDataPath, 'license-state.json'),
+    encodeState: (state) => canEncryptLicenseState
+      ? JSON.stringify({
+        format: 'encrypted-v1',
+        data: safeStorage.encryptString(JSON.stringify(state)).toString('base64')
+      })
+      : JSON.stringify({ format: 'plain-v1', state }),
+    decodeState: (text) => {
+      const saved = JSON.parse(text);
+      if (saved?.format === 'plain-v1' && saved.state) return saved.state;
+      if (saved?.format === 'encrypted-v1' && typeof saved.data === 'string') {
+        return JSON.parse(safeStorage.decryptString(Buffer.from(saved.data, 'base64')));
+      }
+      throw new Error('Unsupported license-state format.');
+    }
+  });
   registerHandlers();
-  createWindow();
+  const window = createWindow();
+  window.webContents.once('did-finish-load', () => {
+    setTimeout(async () => {
+      try {
+        const result = await checkForUpdate({
+          statePath: path.join(userDataPath, 'update-check.json'),
+          currentVersion: packageInfo.version
+        });
+        if (!result.update || window.isDestroyed()) return;
+        const response = await dialog.showMessageBox(window, {
+          type: 'info',
+          title: '9As update available',
+          message: `9As version ${result.update.version} is available.`,
+          detail: `${result.update.releaseNotes ? `${result.update.releaseNotes}\n\n` : ''}The installer will open in your browser. Your school database stays outside the installation folder.`,
+          buttons: ['Download update', 'Later'],
+          defaultId: 1,
+          cancelId: 1
+        });
+        if (response.response === 0) await shell.openExternal(result.update.downloadUrl);
+      } catch (error) {
+        console.warn('Unable to check for 9As updates:', error.message);
+      }
+    }, 3000);
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
