@@ -1,0 +1,184 @@
+function initializeDatabase(db) {
+  db.pragma('foreign_keys = ON');
+  db.pragma('journal_mode = WAL');
+  db.pragma('busy_timeout = 5000');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS school_logos (
+      kind TEXT PRIMARY KEY CHECK (kind IN ('primary', 'secondary')),
+      mime_type TEXT NOT NULL,
+      image_data BLOB NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('super_admin', 'administrator', 'staff')),
+      permissions TEXT NOT NULL DEFAULT '[]',
+      department TEXT NOT NULL DEFAULT '',
+      assigned_classes TEXT NOT NULL DEFAULT '[]',
+      assigned_subjects TEXT NOT NULL DEFAULT '[]',
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS admissions (
+      id INTEGER PRIMARY KEY,
+      application_no TEXT NOT NULL UNIQUE,
+      first_name TEXT NOT NULL,
+      last_name TEXT NOT NULL,
+      other_names TEXT NOT NULL DEFAULT '',
+      gender TEXT NOT NULL DEFAULT '',
+      date_of_birth TEXT NOT NULL DEFAULT '',
+      class_name TEXT NOT NULL,
+      guardian_name TEXT NOT NULL DEFAULT '',
+      guardian_phone TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Accepted', 'Rejected')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS students (
+      id INTEGER PRIMARY KEY,
+      admission_id INTEGER UNIQUE REFERENCES admissions(id),
+      student_no TEXT NOT NULL UNIQUE,
+      first_name TEXT NOT NULL,
+      last_name TEXT NOT NULL,
+      other_names TEXT NOT NULL DEFAULT '',
+      gender TEXT NOT NULL DEFAULT '',
+      date_of_birth TEXT NOT NULL DEFAULT '',
+      class_name TEXT NOT NULL,
+      guardian_name TEXT NOT NULL DEFAULT '',
+      guardian_phone TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS school_classes (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_terms (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      school_year TEXT NOT NULL,
+      start_date TEXT NOT NULL DEFAULT '',
+      end_date TEXT NOT NULL DEFAULT '',
+      is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1)),
+      UNIQUE (name, school_year)
+    );
+
+    CREATE TABLE IF NOT EXISTS subjects (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      code TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      class_level TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_records (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      term_id INTEGER NOT NULL REFERENCES academic_terms(id),
+      subject_id INTEGER NOT NULL REFERENCES subjects(id),
+      score REAL NOT NULL,
+      max_score REAL NOT NULL,
+      remarks TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_id, term_id, subject_id),
+      CHECK (score >= 0 AND max_score > 0 AND score <= max_score)
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_invoices (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      term_id INTEGER REFERENCES academic_terms(id),
+      description TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS payments (
+      id INTEGER PRIMARY KEY,
+      invoice_id INTEGER NOT NULL REFERENCES fee_invoices(id),
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      method TEXT NOT NULL DEFAULT 'Cash',
+      reference TEXT NOT NULL DEFAULT '',
+      receipt_no TEXT UNIQUE,
+      paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS tutor_books (
+      id INTEGER PRIMARY KEY,
+      book_type TEXT NOT NULL CHECK (book_type IN ('assessment', 'exam', 'mock')),
+      school_year TEXT NOT NULL,
+      term TEXT NOT NULL,
+      mock_number TEXT NOT NULL DEFAULT '',
+      class_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Open' CHECK (status IN ('Open', 'Closed', 'Archived')),
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (book_type, school_year, term, mock_number, class_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS tutor_scores (
+      id INTEGER PRIMARY KEY,
+      book_id INTEGER NOT NULL REFERENCES tutor_books(id),
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      subject_id INTEGER NOT NULL REFERENCES subjects(id),
+      component TEXT NOT NULL,
+      score REAL NOT NULL,
+      max_score REAL NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (book_id, student_id, subject_id, component),
+      CHECK (score >= 0 AND max_score > 0 AND score <= max_score)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_admissions_status ON admissions(status);
+    CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_name);
+    CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
+    CREATE INDEX IF NOT EXISTS idx_fee_invoices_student ON fee_invoices(student_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
+    CREATE INDEX IF NOT EXISTS idx_tutor_books_status ON tutor_books(status, book_type);
+    CREATE INDEX IF NOT EXISTS idx_tutor_scores_book ON tutor_scores(book_id);
+  `);
+
+  const columns = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+  const addColumn = (table, name, definition) => {
+    if (!columns(table).has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  };
+  for (const [name, definition] of [
+    ['school_year', "TEXT NOT NULL DEFAULT ''"],
+    ['admission_date', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_name', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['mother_residence', "TEXT NOT NULL DEFAULT ''"],
+    ['father_name', "TEXT NOT NULL DEFAULT ''"],
+    ['father_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['father_residence', "TEXT NOT NULL DEFAULT ''"],
+    ['parent_email', "TEXT NOT NULL DEFAULT ''"],
+    ['deleted_at', 'TEXT']
+  ]) addColumn('students', name, definition);
+  addColumn('payments', 'receipt_no', 'TEXT');
+  addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");
+  addColumn('users', 'assigned_classes', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('users', 'assigned_subjects', "TEXT NOT NULL DEFAULT '[]'");
+
+  return db;
+}
+
+module.exports = { initializeDatabase };

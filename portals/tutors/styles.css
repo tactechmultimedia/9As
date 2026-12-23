@@ -1,0 +1,15 @@
+.portal-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+[data-mock-field][hidden],
+.custom-mock-field[hidden] {
+  display: none !important;
+}
+
+.tutor-score-list {
+  margin-top: 18px;
+}

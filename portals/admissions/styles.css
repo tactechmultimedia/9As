@@ -1,0 +1,14 @@
+.admission-status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.admission-identity {
+  display: grid;
+  gap: 2px;
+}
+
+.admission-identity strong {
+  color: var(--navy);
+}

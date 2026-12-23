@@ -1,0 +1,8 @@
+.academic-record-list {
+  max-height: 520px;
+  overflow: auto;
+}
+
+.academic-score {
+  font-variant-numeric: tabular-nums;
+}

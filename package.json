@@ -1,0 +1,52 @@
+{
+  "name": "9as-school-management",
+  "version": "1.0.0",
+  "description": "Offline desktop school management system for Ghanaian schools",
+  "main": "main.js",
+  "author": "Tac Tech Multimedia",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node scripts/run-electron-tests.js",
+    "postinstall": "electron-builder install-app-deps",
+    "dist:win": "electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.2.0"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "gh.tactech.9as",
+    "productName": "9As",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "styles.css",
+      "renderer.js",
+      "portals/**/*",
+      "src/**/*",
+      "scripts/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "assets/app.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

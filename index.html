@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+    <title>9As | School Management</title>
+    <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./portals/admissions/styles.css">
+    <link rel="stylesheet" href="./portals/students/styles.css">
+    <link rel="stylesheet" href="./portals/academics/styles.css">
+    <link rel="stylesheet" href="./portals/finance/styles.css">
+    <link rel="stylesheet" href="./portals/tutors/styles.css">
+    <link rel="stylesheet" href="./portals/administrator/styles.css">
+  </head>
+  <body>
+    <div id="auth-root" class="auth-screen"></div>
+    <div id="app-root" class="app-shell is-hidden"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <script src="./portals/shared/ui.js"></script>
+    <script src="./portals/admissions/renderer.js"></script>
+    <script src="./portals/students/renderer.js"></script>
+    <script src="./portals/academics/renderer.js"></script>
+    <script src="./portals/finance/renderer.js"></script>
+    <script src="./portals/tutors/renderer.js"></script>
+    <script src="./portals/administrator/renderer.js"></script>
+    <script src="./renderer.js"></script>
+  </body>
+</html>

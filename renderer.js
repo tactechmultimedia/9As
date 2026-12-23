@@ -1,0 +1,332 @@
+const PORTALS = [
+  { id: 'admissions', label: 'Admissions', icon: 'AD', description: 'Review applications and admit new learners.' },
+  { id: 'students', label: 'Students', icon: 'ST', description: 'Maintain student profiles and class records.' },
+  { id: 'academics', label: 'Academics', icon: 'AC', description: 'Configure terms, subjects, and academic records.' },
+  { id: 'finance', label: 'Finance', icon: 'FI', description: 'Issue receipts and track school fees.' },
+  { id: 'tutors', label: 'Tutors', icon: 'TU', description: 'Create assessment books and record class marks.' },
+  { id: 'administrator', label: 'Administrator', icon: 'AD', description: 'Manage school branding, users, and access.' }
+];
+
+const state = {
+  user: null,
+  schoolName: '',
+  branding: { logos: {} },
+  setup: { classes: [] },
+  page: 'dashboard',
+  data: null
+};
+const authRoot = document.getElementById('auth-root');
+const appRoot = document.getElementById('app-root');
+const modalRoot = document.getElementById('modal-root');
+const toastRoot = document.getElementById('toast-root');
+const ui = window.NineAsUI;
+
+async function call(operation, ...args) {
+  const result = await operation(...args);
+  if (!result?.ok) throw new Error(result?.error || 'The requested operation failed.');
+  return result.data;
+}
+
+function notify(message, type = 'success') {
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.textContent = message;
+  toastRoot.append(toast);
+  window.setTimeout(() => toast.remove(), 3800);
+}
+
+function initials(name) {
+  return String(name || '9As').trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
+}
+
+function readFormValues(form) {
+  const values = {};
+  for (const [key, value] of new FormData(form).entries()) {
+    if (!(value instanceof File)) values[key] = value;
+  }
+  return values;
+}
+
+async function readLogo(file) {
+  if (!file) return null;
+  if (file.size > 2 * 1024 * 1024) throw new Error('Logo images must be smaller than 2 MB.');
+  return { name: file.name, data: new Uint8Array(await file.arrayBuffer()) };
+}
+
+const portalEnvironment = {
+  get data() { return state.data; },
+  get user() { return state.user; },
+  get state() { return state; },
+  get setup() { return state.setup; },
+  get schoolName() { return state.schoolName; },
+  get portals() { return PORTALS; },
+  call,
+  notify,
+  readLogo,
+  reload: loadPage,
+  closeModal() { modalRoot.innerHTML = ''; },
+  render() { renderPage(); }
+};
+
+function showAuth(needsSetup, defaultEmail = '') {
+  appRoot.classList.add('is-hidden');
+  authRoot.classList.remove('is-hidden');
+  const logosForm = needsSetup ? `<section class="setup-logos">
+    <h3>School logos</h3>
+    <p>Upload your school logo. A second logo is optional.</p>
+    <div class="form-grid">
+      <div class="field"><label for="primaryLogo">First school logo *</label>
+        <input id="primaryLogo" name="primaryLogo" type="file" accept="image/png,image/jpeg,image/webp" required>
+        <img id="logo-preview-primary" class="logo-preview is-hidden" alt="Primary school logo preview"></div>
+      <div class="field"><label for="secondaryLogo">Second school logo (optional)</label>
+        <input id="secondaryLogo" name="secondaryLogo" type="file" accept="image/png,image/jpeg,image/webp">
+        <img id="logo-preview-secondary" class="logo-preview is-hidden" alt="Second school logo preview"></div>
+    </div><p class="logo-help">Use PNG, JPEG, or WebP images, up to 2 MB each.</p>
+  </section>` : '';
+  authRoot.innerHTML = `<section class="auth-card">
+    <div class="auth-brand"><img src="./assets/logo.png" alt="Tac Tech Multimedia logo">
+      <h1>9As</h1><p>Offline school management</p></div>
+    ${needsSetup ? `<h2>Set up your school</h2>
+      <p class="auth-copy">Create your school profile and first Super Admin account. This account can assign portal access to other users.</p>
+      <form data-form="setup">
+        <div class="form-grid">
+          ${ui.textField('School name', 'schoolName', '', { required: true, full: true })}
+          ${ui.textField('Super Admin name', 'name', '', { required: true, full: true })}
+          ${ui.textField('Email address', 'email', '', { type: 'email', required: true, full: true })}
+          ${ui.textField('Password (at least 10 characters)', 'password', '', { type: 'password', required: true, full: true })}
+          ${ui.textField('Confirm password', 'confirmPassword', '', { type: 'password', required: true, full: true })}
+        </div>${logosForm}
+        <div class="form-actions"><button class="button" type="submit">Create Super Admin</button></div>
+      </form>` : `<h2>Welcome back</h2>
+      <p class="auth-copy">Sign in to manage your school. Your data stays on this computer.</p>
+      <form data-form="login"><div class="form-grid">
+        ${ui.textField('Email address', 'email', defaultEmail, { type: 'email', required: true, full: true })}
+        ${ui.textField('Password', 'password', '', { type: 'password', required: true, full: true })}
+      </div><div class="form-actions"><button class="button" type="submit">Sign in</button></div></form>`}
+    <footer class="app-footer auth-footer">
+      <span>A Product of Tac Tech Multimedia</span>
+      <span>Contact Support: <strong>0240 443 532</strong></span>
+    </footer>
+  </section>`;
+}
+
+function permittedPortals() {
+  return PORTALS.filter((portal) => state.user?.role === 'super_admin'
+    || state.user?.permissions.includes(portal.id));
+}
+
+function renderFooter() {
+  return `<footer class="app-footer"><span>A Product of Tac Tech Multimedia</span>
+    <span>Contact Support: <strong>0240 443 532</strong></span></footer>`;
+}
+
+function renderShell(content) {
+  const title = state.page === 'dashboard' ? 'Overview' : PORTALS.find((portal) => portal.id === state.page)?.label || 'Overview';
+  const nav = permittedPortals().map((portal) => `<button class="nav-link ${state.page === portal.id ? 'active' : ''}"
+    data-page="${portal.id}"><span class="nav-icon">${portal.icon}</span><span class="nav-text">${portal.label}</span></button>`).join('');
+  const primaryLogo = state.branding.logos?.primary;
+  const secondaryLogo = state.branding.logos?.secondary;
+  appRoot.innerHTML = `<aside class="sidebar">
+    <div class="brand-lockup">
+      ${primaryLogo ? `<img src="${primaryLogo}" alt="${ui.escape(state.schoolName)} logo">` : '<div class="school-logo-placeholder">9A</div>'}
+      ${secondaryLogo ? `<img class="secondary-school-logo" src="${secondaryLogo}" alt="Second school logo">` : ''}
+      <div><strong>9As</strong><span>${ui.escape(state.schoolName || 'School Management')}</span></div>
+    </div>
+    <div class="nav-caption">Workspace</div>
+    <nav class="nav-list" aria-label="Main navigation">
+      <button class="nav-link ${state.page === 'dashboard' ? 'active' : ''}" data-page="dashboard">
+        <span class="nav-icon">OV</span><span class="nav-text">Overview</span></button>${nav}
+    </nav>
+    <div class="sidebar-spacer"></div>
+    <div class="sidebar-note">Offline school workspace</div>
+  </aside>
+  <section class="main-area">
+    <header class="topbar"><div><div class="topbar-label">${ui.escape(state.schoolName || '9As School Management')}</div><h1>${ui.escape(title)}</h1></div>
+      <div class="user-menu"><div class="user-avatar">${ui.escape(initials(state.user.name))}</div>
+        <div class="user-meta"><strong>${ui.escape(state.user.name)}</strong><span>${ui.escape(state.user.role.replace('_', ' '))}</span></div>
+        <button class="button secondary small" data-action="logout">Sign out</button></div>
+    </header>
+    <main class="content">${content}</main>${renderFooter()}
+  </section>`;
+  appRoot.classList.remove('is-hidden');
+  authRoot.classList.add('is-hidden');
+}
+
+function renderDashboard(data) {
+  const metrics = [
+    ['students', 'Active students', 'Currently enrolled learners'],
+    ['pendingAdmissions', 'Pending applications', 'Awaiting an admission decision'],
+    ['outstandingFees', 'Fees outstanding', 'Unpaid balance across invoices'],
+    ['openTutorBooks', 'Open tutor books', 'Available for mark entry'],
+    ['subjects', 'Subjects', 'Configured academic subjects'],
+    ['users', 'Active users', 'Accounts enabled to sign in']
+  ].filter(([key]) => Object.hasOwn(data.metrics, key));
+  const cards = permittedPortals().map((portal) => `<button class="portal-card" data-page="${portal.id}">
+    <span class="nav-icon">${portal.icon}</span><strong>${portal.label}</strong><span>${portal.description}</span></button>`).join('');
+  renderShell(`<section class="welcome-panel"><div><h2>${ui.escape(data.schoolName || 'Welcome to 9As')}</h2>
+    <p>Your school's offline workspace is ready. Changes are saved on this computer.</p></div><div class="welcome-mark">9As</div></section>
+    <section class="metric-grid">${metrics.map(([key, label, note]) => `<article class="metric-card"><span>${label}</span>
+      <strong>${key === 'outstandingFees' ? new Intl.NumberFormat('en-GH', { style: 'currency', currency: 'GHS' }).format(data.metrics[key]) : ui.escape(data.metrics[key])}</strong>
+      <small>${note}</small></article>`).join('')}</section>
+    <div class="page-heading"><div><h2>Your portals</h2><p>Choose an area to continue.</p></div></div>
+    <section class="portal-grid">${cards || '<div class="empty-state">No portals have been assigned to this account.</div>'}</section>`);
+}
+
+async function getPageData(page) {
+  if (page === 'admissions') return call(window.nineAs.admissions.list);
+  if (page === 'students') return call(window.nineAs.students.list);
+  if (page === 'academics') return call(window.nineAs.academics.get);
+  if (page === 'finance') return call(window.nineAs.finance.get);
+  if (page === 'tutors') return call(window.nineAs.tutors.get);
+  if (page === 'administrator') return call(window.nineAs.users.list);
+  return call(window.nineAs.dashboard);
+}
+
+function renderPage() {
+  if (!state.user) return;
+  if (state.page === 'dashboard') {
+    renderDashboard(state.data);
+    return;
+  }
+  const module = window.NineAsPortals[state.page];
+  if (!module) throw new Error('Portal could not be loaded.');
+  renderShell(module.render(state.data, portalEnvironment));
+}
+
+async function loadPage(page = state.page) {
+  if (page !== 'dashboard' && !permittedPortals().some((portal) => portal.id === page)) {
+    throw new Error('You do not have permission to access this portal.');
+  }
+  state.page = page;
+  state.data = await getPageData(page);
+  if (page === 'dashboard') state.schoolName = state.data.schoolName || state.schoolName;
+  if (page === 'administrator') {
+    state.setup.classes = [...new Set([...state.setup.classes, ...state.data.classes])];
+  }
+  renderPage();
+}
+
+async function handleSubmit(form) {
+  const formType = form.dataset.form;
+  const values = readFormValues(form);
+  if (formType === 'setup') {
+    values.primaryLogo = await readLogo(form.elements.primaryLogo.files[0]);
+    values.secondaryLogo = await readLogo(form.elements.secondaryLogo.files[0]);
+    await call(window.nineAs.setupAdmin, values);
+    notify('School profile and Super Admin account created. Sign in to continue.');
+    showAuth(false, values.email);
+    return;
+  }
+  if (formType === 'login') {
+    state.user = await call(window.nineAs.login, values);
+    state.branding = await call(window.nineAs.schoolBranding);
+    state.schoolName = state.branding.schoolName;
+    state.setup = await call(window.nineAs.schoolSetupData);
+    await loadPage('dashboard');
+    return;
+  }
+
+  const portal = window.NineAsPortals[form.dataset.portal || state.page];
+  if (!portal?.submit) throw new Error('This portal form is not available.');
+  const handled = await portal.submit(form, values, portalEnvironment);
+  if (!handled) throw new Error('This portal does not support this form.');
+}
+
+async function handleClick(event) {
+  const target = event.target.closest('[data-page], [data-action]');
+  if (!target) return;
+  if (target.dataset.page) {
+    try { await loadPage(target.dataset.page); } catch (error) { notify(error.message, 'error'); }
+    return;
+  }
+  const action = target.dataset.action;
+  try {
+    if (action === 'logout') {
+      await call(window.nineAs.logout);
+      state.user = null;
+      state.data = null;
+      state.branding = { logos: {} };
+      state.page = 'dashboard';
+      showAuth(false);
+      return;
+    }
+    if (action === 'close-modal') {
+      modalRoot.innerHTML = '';
+      return;
+    }
+    if (action === 'backdrop-close' && event.target === target) {
+      modalRoot.innerHTML = '';
+      return;
+    }
+    const activePortal = window.NineAsPortals[state.page];
+    if (activePortal?.click && await activePortal.click(action, target, portalEnvironment)) return;
+  } catch (error) {
+    notify(error.message, 'error');
+  }
+}
+
+function attachFormHandler(root) {
+  root.addEventListener('submit', async (event) => {
+    const form = event.target.closest('form[data-form]');
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      await handleSubmit(form);
+    } catch (error) {
+      notify(error.message, 'error');
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  });
+}
+
+function attachSearchHandler(root) {
+  root.addEventListener('input', (event) => {
+    const filter = event.target.closest('[data-filter]');
+    if (!filter) return;
+    const query = filter.value.trim().toLowerCase();
+    const panel = filter.closest('.panel') || root;
+    panel.querySelectorAll('tbody tr[data-search]').forEach((row) => {
+      row.hidden = !row.dataset.search.includes(query);
+    });
+  });
+}
+
+function initialize() {
+  attachFormHandler(authRoot);
+  attachFormHandler(appRoot);
+  attachFormHandler(modalRoot);
+  appRoot.addEventListener('click', handleClick);
+  modalRoot.addEventListener('click', handleClick);
+  appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
+  appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.changeMockNumber?.(event));
+  modalRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
+  attachSearchHandler(appRoot);
+  attachSearchHandler(modalRoot);
+  authRoot.addEventListener('change', (event) => {
+    const input = event.target.closest('input[type="file"][name="primaryLogo"], input[type="file"][name="secondaryLogo"]');
+    if (!input) return;
+    const preview = document.getElementById(input.name === 'primaryLogo' ? 'logo-preview-primary' : 'logo-preview-secondary');
+    const file = input.files[0];
+    if (!file || !preview) {
+      if (preview) preview.classList.add('is-hidden');
+      return;
+    }
+    preview.src = URL.createObjectURL(file);
+    preview.classList.remove('is-hidden');
+  });
+
+  call(window.nineAs.bootstrapStatus).then((setup) => {
+    state.schoolName = setup.schoolName || '';
+    if (setup.needsSetup) showAuth(true);
+    else showAuth(false);
+  }).catch((error) => {
+    authRoot.innerHTML = `<section class="auth-card"><h2>9As could not start</h2>
+      <p class="auth-copy">${ui.escape(error.message)}</p></section>`;
+    authRoot.classList.remove('is-hidden');
+  });
+}
+
+initialize();

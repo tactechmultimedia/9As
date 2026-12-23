@@ -1,0 +1,51 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
+
+contextBridge.exposeInMainWorld('nineAs', Object.freeze({
+  bootstrapStatus: invoke('app:bootstrap-status'),
+  schoolSetupData: invoke('app:school-setup-data'),
+  schoolBranding: invoke('app:school-branding'),
+  setupAdmin: invoke('auth:setup-admin'),
+  login: invoke('auth:login'),
+  logout: invoke('auth:logout'),
+  currentUser: invoke('app:current-user'),
+  dashboard: invoke('dashboard:get'),
+  saveSchoolLogos: invoke('school:save-logos'),
+  saveSchoolClass: invoke('school:save-class'),
+  admissions: Object.freeze({
+    list: invoke('admissions:list'),
+    save: invoke('admissions:save'),
+    setStatus: invoke('admissions:set-status')
+  }),
+  students: Object.freeze({
+    list: invoke('students:list'),
+    save: invoke('students:save'),
+    setStatus: invoke('students:set-status'),
+    setDeleted: invoke('students:set-deleted')
+  }),
+  academics: Object.freeze({
+    get: invoke('academics:get'),
+    saveTerm: invoke('academics:save-term'),
+    saveSubject: invoke('academics:save-subject'),
+    saveRecord: invoke('academics:save-record')
+  }),
+  finance: Object.freeze({
+    get: invoke('finance:get'),
+    createInvoice: invoke('finance:create-invoice'),
+    recordPayment: invoke('finance:record-payment')
+  }),
+  tutors: Object.freeze({
+    get: invoke('tutors:get'),
+    createBook: invoke('tutors:create-book'),
+    setBookStatus: invoke('tutors:set-book-status'),
+    getBook: invoke('tutors:get-book'),
+    saveScore: invoke('tutors:save-score')
+  }),
+  users: Object.freeze({
+    list: invoke('users:list'),
+    create: invoke('users:create'),
+    update: invoke('users:update'),
+    updateSchoolName: invoke('school:update-name')
+  })
+}));

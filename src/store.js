@@ -1,0 +1,833 @@
+const crypto = require('node:crypto');
+
+const PORTALS = ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator'];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+class AppError extends Error {}
+
+function fail(message) {
+  throw new AppError(message);
+}
+
+function requiredText(value, label, maxLength = 120) {
+  if (typeof value !== 'string' || !value.trim()) fail(`${label} is required.`);
+  const text = value.trim();
+  if (text.length > maxLength) fail(`${label} must be ${maxLength} characters or fewer.`);
+  return text;
+}
+
+function optionalText(value, label, maxLength = 240) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length > maxLength) fail(`${label} must be ${maxLength} characters or fewer.`);
+  return text;
+}
+
+function positiveId(value, label = 'Record') {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id < 1) fail(`${label} is invalid.`);
+  return id;
+}
+
+function emailValue(value) {
+  const email = requiredText(value, 'Email', 254).toLowerCase();
+  if (!EMAIL_PATTERN.test(email)) fail('Enter a valid email address.');
+  return email;
+}
+
+function passwordValue(value) {
+  if (typeof value !== 'string' || value.length < 10) {
+    fail('Password must be at least 10 characters long.');
+  }
+  if (value.length > 200) fail('Password is too long.');
+  return value;
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return { salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+
+function parseUser(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    active: Boolean(row.active),
+    permissions: JSON.parse(row.permissions),
+    assignedClasses: JSON.parse(row.assigned_classes || '[]'),
+    assignedSubjects: JSON.parse(row.assigned_subjects || '[]')
+  };
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    permissions: user.permissions,
+    department: user.department,
+    assignedClasses: user.assignedClasses,
+    assignedSubjects: user.assignedSubjects,
+    active: user.active
+  };
+}
+
+function getUserById(db, id) {
+  return parseUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+}
+
+function getBootstrapStatus(db) {
+  const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+  const schoolName = db.prepare("SELECT value FROM settings WHERE key = 'school_name'").get()?.value || '';
+  const logos = db.prepare('SELECT kind FROM school_logos').all().map((row) => row.kind);
+  return { needsSetup: userCount === 0, schoolName, logos };
+}
+
+function validateLogo(input, label, required = false) {
+  if (!input || input.data === undefined || input.data === null) {
+    if (required) fail(`${label} is required.`);
+    return null;
+  }
+  if (!(input.data instanceof Uint8Array) && !Buffer.isBuffer(input.data)) {
+    fail(`${label} must be an image file.`);
+  }
+  const data = Buffer.from(input.data);
+  if (!data.length || data.length > 2 * 1024 * 1024) fail(`${label} must be smaller than 2 MB.`);
+  const mimeType = data[0] === 0x89 && data.subarray(1, 4).toString() === 'PNG'
+    ? 'image/png'
+    : data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff
+      ? 'image/jpeg'
+      : data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP'
+        ? 'image/webp'
+        : '';
+  if (!mimeType) fail(`${label} must be a PNG, JPEG, or WebP image.`);
+  return { data, mimeType };
+}
+
+function saveLogo(db, kind, logo) {
+  if (!logo) return;
+  db.prepare(`
+    INSERT INTO school_logos (kind, mime_type, image_data, updated_at)
+    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(kind) DO UPDATE SET
+      mime_type = excluded.mime_type, image_data = excluded.image_data, updated_at = CURRENT_TIMESTAMP
+  `).run(kind, logo.mimeType, logo.data);
+}
+
+function getSchoolBranding(db) {
+  const logos = Object.fromEntries(db.prepare('SELECT kind, mime_type, image_data FROM school_logos').all()
+    .map((row) => [row.kind, `data:${row.mime_type};base64,${Buffer.from(row.image_data).toString('base64')}`]));
+  return { schoolName: getBootstrapStatus(db).schoolName, logos };
+}
+
+function createInitialAdmin(db, input = {}) {
+  if (db.prepare('SELECT COUNT(*) AS count FROM users').get().count !== 0) {
+    fail('Initial administrator setup has already been completed.');
+  }
+  const name = requiredText(input.name, 'Administrator name');
+  const email = emailValue(input.email);
+  const password = passwordValue(input.password);
+  if (input.password !== input.confirmPassword) fail('Passwords do not match.');
+  const schoolName = requiredText(input.schoolName, 'School name');
+  const primaryLogo = validateLogo(input.primaryLogo, 'Primary school logo', true);
+  const secondaryLogo = validateLogo(input.secondaryLogo, 'Second school logo');
+  const credentials = hashPassword(password);
+
+  const create = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO users (name, email, password_hash, password_salt, role, permissions)
+      VALUES (?, ?, ?, ?, 'super_admin', ?)
+    `).run(name, email, credentials.hash, credentials.salt, JSON.stringify(PORTALS));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(schoolName);
+    saveLogo(db, 'primary', primaryLogo);
+    saveLogo(db, 'secondary', secondaryLogo);
+    return result.lastInsertRowid;
+  });
+  return publicUser(getUserById(db, create()));
+}
+
+function setSchoolLogos(db, input = {}) {
+  const primaryLogo = validateLogo(input.primaryLogo, 'Primary school logo');
+  const secondaryLogo = validateLogo(input.secondaryLogo, 'Second school logo');
+  if (!primaryLogo && !secondaryLogo) fail('Select at least one logo to update.');
+  const save = db.transaction(() => {
+    saveLogo(db, 'primary', primaryLogo);
+    saveLogo(db, 'secondary', secondaryLogo);
+  });
+  save();
+  return getSchoolBranding(db);
+}
+
+function authenticate(db, input = {}) {
+  const email = emailValue(input.email);
+  if (typeof input.password !== 'string' || input.password.length > 200) {
+    fail('Email or password is incorrect.');
+  }
+  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!row || !row.active) fail('Email or password is incorrect.');
+  const supplied = crypto.scryptSync(input.password, Buffer.from(row.password_salt, 'hex'), 64);
+  const expected = Buffer.from(row.password_hash, 'hex');
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    fail('Email or password is incorrect.');
+  }
+  return parseUser(row);
+}
+
+function getDashboard(db, user) {
+  const allowed = new Set(user.role === 'super_admin' ? PORTALS : user.permissions);
+  const schoolName = db.prepare("SELECT value FROM settings WHERE key = 'school_name'").get()?.value || '';
+  const metrics = {};
+
+  if (allowed.has('admissions')) {
+    metrics.pendingAdmissions = db.prepare("SELECT COUNT(*) AS count FROM admissions WHERE status = 'Pending'").get().count;
+  }
+  if (allowed.has('students')) {
+    metrics.students = db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active'").get().count;
+  }
+  if (allowed.has('academics')) {
+    metrics.subjects = db.prepare('SELECT COUNT(*) AS count FROM subjects').get().count;
+  }
+  if (allowed.has('finance')) {
+    metrics.outstandingFees = db.prepare(`
+      SELECT COALESCE(SUM(i.amount_cents - COALESCE(p.paid_cents, 0)), 0) AS cents
+      FROM fee_invoices i
+      LEFT JOIN (
+        SELECT invoice_id, SUM(amount_cents) AS paid_cents FROM payments GROUP BY invoice_id
+      ) p ON p.invoice_id = i.id
+    `).get().cents / 100;
+  }
+  if (allowed.has('tutors')) {
+    metrics.openTutorBooks = db.prepare("SELECT COUNT(*) AS count FROM tutor_books WHERE status = 'Open'").get().count;
+  }
+  if (allowed.has('administrator')) {
+    metrics.users = db.prepare('SELECT COUNT(*) AS count FROM users WHERE active = 1').get().count;
+  }
+  return { schoolName, metrics };
+}
+
+function listAdmissions(db) {
+  return db.prepare('SELECT * FROM admissions ORDER BY created_at DESC, id DESC').all();
+}
+
+function admissionValues(input) {
+  return {
+    firstName: requiredText(input.firstName, 'First name'),
+    lastName: requiredText(input.lastName, 'Last name'),
+    otherNames: optionalText(input.otherNames, 'Other names'),
+    gender: optionalText(input.gender, 'Gender', 30),
+    dateOfBirth: optionalText(input.dateOfBirth, 'Date of birth', 10),
+    className: requiredText(input.className, 'Class'),
+    guardianName: optionalText(input.guardianName, 'Guardian name'),
+    guardianPhone: optionalText(input.guardianPhone, 'Guardian phone', 40),
+    address: optionalText(input.address, 'Address', 500)
+  };
+}
+
+function saveAdmission(db, input = {}) {
+  const values = admissionValues(input);
+  const save = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO admissions (
+        application_no, first_name, last_name, other_names, gender, date_of_birth,
+        class_name, guardian_name, guardian_phone, address
+      ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
+        @className, @guardianName, @guardianPhone, @address)
+    `).run(values);
+    const id = Number(result.lastInsertRowid);
+    const applicationNo = `ADM-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
+    db.prepare('UPDATE admissions SET application_no = ? WHERE id = ?').run(applicationNo, id);
+    return id;
+  });
+  return db.prepare('SELECT * FROM admissions WHERE id = ?').get(save());
+}
+
+function setAdmissionStatus(db, input = {}) {
+  const id = positiveId(input.id, 'Application');
+  const status = input.status;
+  if (!['Pending', 'Accepted', 'Rejected'].includes(status)) fail('Admission status is invalid.');
+  const save = db.transaction(() => {
+    const admission = db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
+    if (!admission) fail('Admission application was not found.');
+    db.prepare("UPDATE admissions SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(status, id);
+    let studentId = db.prepare('SELECT id FROM students WHERE admission_id = ?').get(id)?.id;
+    if (status === 'Accepted' && !studentId) {
+      const result = db.prepare(`
+        INSERT INTO students (
+          admission_id, student_no, first_name, last_name, other_names, gender, date_of_birth,
+          class_name, guardian_name, guardian_phone, address
+        ) VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        admission.first_name,
+        admission.last_name,
+        admission.other_names,
+        admission.gender,
+        admission.date_of_birth,
+        admission.class_name,
+        admission.guardian_name,
+        admission.guardian_phone,
+        admission.address
+      );
+      studentId = Number(result.lastInsertRowid);
+      db.prepare('UPDATE students SET student_no = ? WHERE id = ?')
+        .run(`9AS-${new Date().getFullYear()}-${String(studentId).padStart(5, '0')}`, studentId);
+    }
+    return { admission: db.prepare('SELECT * FROM admissions WHERE id = ?').get(id), studentId: studentId || null };
+  });
+  return save();
+}
+
+function listStudents(db) {
+  return db.prepare('SELECT * FROM students ORDER BY deleted_at IS NOT NULL, last_name COLLATE NOCASE, first_name COLLATE NOCASE').all();
+}
+
+function studentValues(input) {
+  return {
+    studentNo: optionalText(input.studentNo, 'Student number', 40),
+    firstName: requiredText(input.firstName, 'First name'),
+    lastName: requiredText(input.lastName, 'Last name'),
+    otherNames: optionalText(input.otherNames, 'Other names'),
+    gender: optionalText(input.gender, 'Gender', 30),
+    dateOfBirth: optionalText(input.dateOfBirth, 'Date of birth', 10),
+    className: requiredText(input.className, 'Class'),
+    schoolYear: optionalText(input.schoolYear, 'School year', 20),
+    admissionDate: optionalText(input.admissionDate, 'Admission date', 10),
+    guardianName: optionalText(input.guardianName, 'Guardian name'),
+    guardianPhone: optionalText(input.guardianPhone, 'Guardian phone', 40),
+    motherName: optionalText(input.motherName, 'Mother name'),
+    motherPhone: optionalText(input.motherPhone, 'Mother phone', 40),
+    motherResidence: optionalText(input.motherResidence, 'Mother residence', 500),
+    fatherName: optionalText(input.fatherName, 'Father name'),
+    fatherPhone: optionalText(input.fatherPhone, 'Father phone', 40),
+    fatherResidence: optionalText(input.fatherResidence, 'Father residence', 500),
+    parentEmail: optionalText(input.parentEmail, 'Parent email', 254),
+    address: optionalText(input.address, 'Address', 500)
+  };
+}
+
+function saveStudent(db, input = {}) {
+  const values = studentValues(input);
+  if (input.id) {
+    const id = positiveId(input.id, 'Student');
+    const existing = db.prepare('SELECT student_no FROM students WHERE id = ?').get(id);
+    if (!existing) fail('Student was not found.');
+    const result = db.prepare(`
+      UPDATE students SET student_no = @studentNo, first_name = @firstName, last_name = @lastName,
+        other_names = @otherNames, gender = @gender, date_of_birth = @dateOfBirth,
+        class_name = @className, school_year = @schoolYear, admission_date = @admissionDate,
+        guardian_name = @guardianName, guardian_phone = @guardianPhone,
+        mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
+        father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
+        parent_email = @parentEmail, address = @address, updated_at = CURRENT_TIMESTAMP
+      WHERE id = @id
+    `).run({ ...values, studentNo: values.studentNo || existing.student_no, id });
+    if (result.changes === 0) fail('Student was not found.');
+    return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+  }
+
+  const create = db.transaction(() => {
+    const result = db.prepare(`
+      INSERT INTO students (
+        student_no, first_name, last_name, other_names, gender, date_of_birth,
+        class_name, school_year, admission_date, guardian_name, guardian_phone,
+        mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
+        parent_email, address
+      ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
+        @className, @schoolYear, @admissionDate, @guardianName, @guardianPhone,
+        @motherName, @motherPhone, @motherResidence, @fatherName, @fatherPhone, @fatherResidence,
+        @parentEmail, @address)
+    `).run(values);
+    const id = Number(result.lastInsertRowid);
+    const studentNo = values.studentNo || `9AS-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
+    db.prepare('UPDATE students SET student_no = ? WHERE id = ?').run(studentNo, id);
+    return id;
+  });
+  return db.prepare('SELECT * FROM students WHERE id = ?').get(create());
+}
+
+function setStudentStatus(db, input = {}) {
+  const id = positiveId(input.id, 'Student');
+  if (!['Active', 'Inactive'].includes(input.status)) fail('Student status is invalid.');
+  const result = db.prepare('UPDATE students SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .run(input.status, id);
+  if (result.changes === 0) fail('Student was not found.');
+  return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+}
+
+function setStudentDeleted(db, input = {}) {
+  const id = positiveId(input.id, 'Student');
+  if (typeof input.deleted !== 'boolean') fail('Student archive status is invalid.');
+  const result = db.prepare(`
+    UPDATE students SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(input.deleted ? new Date().toISOString() : null, id);
+  if (result.changes === 0) fail('Student was not found.');
+  return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+}
+
+function listSchoolClasses(db) {
+  return db.prepare(`
+    SELECT name FROM school_classes
+    UNION
+    SELECT DISTINCT class_name AS name FROM students WHERE trim(class_name) != ''
+    ORDER BY name COLLATE NOCASE
+  `).all().map((row) => row.name);
+}
+
+function getSchoolSetupData(db) {
+  return { classes: listSchoolClasses(db) };
+}
+
+function saveSchoolClass(db, input = {}) {
+  const name = requiredText(input.name, 'Class name', 80);
+  if (input.id) {
+    const id = positiveId(input.id, 'Class');
+    const result = db.prepare('UPDATE school_classes SET name = ? WHERE id = ?').run(name, id);
+    if (result.changes === 0) fail('Class was not found.');
+  } else {
+    db.prepare('INSERT INTO school_classes (name) VALUES (?)').run(name);
+  }
+  return listSchoolClasses(db);
+}
+
+function getAcademics(db) {
+  return {
+    students: listStudents(db).filter((student) => student.status === 'Active'),
+    terms: db.prepare('SELECT * FROM academic_terms ORDER BY school_year DESC, id DESC').all(),
+    subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all(),
+    records: db.prepare(`
+      SELECT r.*, s.student_no, s.first_name, s.last_name, t.name AS term_name,
+        t.school_year, sub.name AS subject_name, sub.code AS subject_code
+      FROM academic_records r
+      JOIN students s ON s.id = r.student_id
+      JOIN academic_terms t ON t.id = r.term_id
+      JOIN subjects sub ON sub.id = r.subject_id
+      ORDER BY t.school_year DESC, t.id DESC, s.last_name COLLATE NOCASE, sub.name COLLATE NOCASE
+    `).all()
+  };
+}
+
+function saveTerm(db, input = {}) {
+  const name = requiredText(input.name, 'Term name', 80);
+  const schoolYear = requiredText(input.schoolYear, 'School year', 20);
+  const startDate = optionalText(input.startDate, 'Start date', 10);
+  const endDate = optionalText(input.endDate, 'End date', 10);
+  const current = Boolean(input.isCurrent);
+  const save = db.transaction(() => {
+    if (current) db.prepare('UPDATE academic_terms SET is_current = 0').run();
+    if (input.id) {
+      const id = positiveId(input.id, 'Term');
+      const result = db.prepare(`
+        UPDATE academic_terms SET name = ?, school_year = ?, start_date = ?, end_date = ?, is_current = ?
+        WHERE id = ?
+      `).run(name, schoolYear, startDate, endDate, Number(current), id);
+      if (result.changes === 0) fail('Term was not found.');
+      return id;
+    }
+    return Number(db.prepare(`
+      INSERT INTO academic_terms (name, school_year, start_date, end_date, is_current)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(name, schoolYear, startDate, endDate, Number(current)).lastInsertRowid);
+  });
+  return db.prepare('SELECT * FROM academic_terms WHERE id = ?').get(save());
+}
+
+function saveSubject(db, input = {}) {
+  const name = requiredText(input.name, 'Subject name', 100);
+  const code = requiredText(input.code, 'Subject code', 30).toUpperCase();
+  const classLevel = optionalText(input.classLevel, 'Class', 80);
+  if (input.id) {
+    const id = positiveId(input.id, 'Subject');
+    const result = db.prepare('UPDATE subjects SET name = ?, code = ?, class_level = ? WHERE id = ?')
+      .run(name, code, classLevel, id);
+    if (result.changes === 0) fail('Subject was not found.');
+    return db.prepare('SELECT * FROM subjects WHERE id = ?').get(id);
+  }
+  const id = Number(db.prepare('INSERT INTO subjects (name, code, class_level) VALUES (?, ?, ?)')
+    .run(name, code, classLevel).lastInsertRowid);
+  return db.prepare('SELECT * FROM subjects WHERE id = ?').get(id);
+}
+
+function saveAcademicRecord(db, input = {}) {
+  const studentId = positiveId(input.studentId, 'Student');
+  const termId = positiveId(input.termId, 'Term');
+  const subjectId = positiveId(input.subjectId, 'Subject');
+  const score = Number(input.score);
+  const maxScore = Number(input.maxScore);
+  if (!Number.isFinite(score) || !Number.isFinite(maxScore) || maxScore <= 0 || score < 0 || score > maxScore) {
+    fail('Score must be between zero and the maximum score.');
+  }
+  const remarks = optionalText(input.remarks, 'Remarks', 500);
+  const id = Number(db.prepare(`
+    INSERT INTO academic_records (student_id, term_id, subject_id, score, max_score, remarks)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (student_id, term_id, subject_id) DO UPDATE SET
+      score = excluded.score, max_score = excluded.max_score, remarks = excluded.remarks,
+      updated_at = CURRENT_TIMESTAMP
+    RETURNING id
+  `).get(studentId, termId, subjectId, score, maxScore, remarks).id);
+  return db.prepare('SELECT * FROM academic_records WHERE id = ?').get(id);
+}
+
+function getTutorPortal(db, actor) {
+  const canUseClass = (name) => actor.role !== 'staff' || actor.assignedClasses.includes(name);
+  const canUseSubject = (subject) => actor.role !== 'staff' || actor.assignedSubjects.includes(subject.code);
+  return {
+    classes: listSchoolClasses(db).filter(canUseClass),
+    students: db.prepare("SELECT * FROM students WHERE status = 'Active' AND deleted_at IS NULL ORDER BY class_name, last_name, first_name").all()
+      .filter((student) => canUseClass(student.class_name)),
+    subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all().filter(canUseSubject),
+    books: db.prepare(`
+      SELECT b.*, COUNT(DISTINCT s.id) AS student_count, COUNT(DISTINCT r.id) AS score_count
+      FROM tutor_books b
+      LEFT JOIN students s ON s.class_name = b.class_name AND s.status = 'Active' AND s.deleted_at IS NULL
+      LEFT JOIN tutor_scores r ON r.book_id = b.id
+      GROUP BY b.id
+      ORDER BY b.created_at DESC, b.id DESC
+    `).all().filter((book) => canUseClass(book.class_name))
+  };
+}
+
+function validateAssignments(db, input = {}, actorRole) {
+  const classes = input.classes === undefined ? [] : input.classes;
+  const subjects = input.subjects === undefined ? [] : input.subjects;
+  if (!Array.isArray(classes) || !Array.isArray(subjects)) fail('Class and subject assignments must be lists.');
+  const validClasses = listSchoolClasses(db);
+  const validSubjects = db.prepare('SELECT code FROM subjects').all().map((row) => row.code);
+  const uniqueClasses = [...new Set(classes)];
+  const uniqueSubjects = [...new Set(subjects)];
+  if (uniqueClasses.some((name) => typeof name !== 'string' || !validClasses.includes(name))) {
+    fail('One or more assigned classes are invalid.');
+  }
+  if (uniqueSubjects.some((code) => typeof code !== 'string' || !validSubjects.includes(code))) {
+    fail('One or more assigned subjects are invalid.');
+  }
+  return { classes: uniqueClasses, subjects: uniqueSubjects };
+}
+
+function createTutorBook(db, actor, input = {}) {
+  const bookType = input.bookType;
+  if (!['assessment', 'exam', 'mock'].includes(bookType)) fail('Book type is invalid.');
+  const schoolYear = requiredText(input.schoolYear, 'Academic year', 20);
+  const term = requiredText(input.term, 'Term', 50);
+  const mockNumber = bookType === 'mock' ? requiredText(input.mockNumber, 'Mock number', 40) : '';
+  const className = requiredText(input.className, 'Class', 80);
+  if (!listSchoolClasses(db).includes(className)) fail('Choose a class used by this school.');
+  if (actor.role === 'staff' && !actor.assignedClasses.includes(className)) {
+    fail('You are not assigned to this class.');
+  }
+  const id = Number(db.prepare(`
+    INSERT INTO tutor_books (book_type, school_year, term, mock_number, class_name, created_by)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(bookType, schoolYear, term, mockNumber, className, actor.id).lastInsertRowid);
+  return db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(id);
+}
+
+function setTutorBookStatus(db, actor, input = {}) {
+  const id = positiveId(input.id, 'Book');
+  if (!['Open', 'Closed', 'Archived'].includes(input.status)) fail('Book status is invalid.');
+  const book = db.prepare('SELECT class_name FROM tutor_books WHERE id = ?').get(id);
+  if (!book) fail('Book was not found.');
+  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+    fail('You are not assigned to this class.');
+  }
+  const result = db.prepare(`
+    UPDATE tutor_books SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(input.status, id);
+  if (!result.changes) fail('Book was not found.');
+  return db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(id);
+}
+
+function getTutorBook(db, idValue, actor) {
+  const id = positiveId(idValue, 'Book');
+  const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(id);
+  if (!book) fail('Book was not found.');
+  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+    fail('You are not assigned to this class.');
+  }
+  const students = db.prepare(`
+    SELECT id, student_no, first_name, last_name, other_names, class_name
+    FROM students WHERE class_name = ? AND status = 'Active' AND deleted_at IS NULL
+    ORDER BY last_name COLLATE NOCASE, first_name COLLATE NOCASE
+  `).all(book.class_name);
+  const scores = db.prepare(`
+    SELECT r.*, s.student_no, s.first_name, s.last_name, sub.name AS subject_name, sub.code AS subject_code
+    FROM tutor_scores r
+    JOIN students s ON s.id = r.student_id
+    JOIN subjects sub ON sub.id = r.subject_id
+    WHERE r.book_id = ?
+    ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE, sub.name COLLATE NOCASE, r.component
+  `).all(id);
+  const subjects = db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all()
+    .filter((subject) => actor.role !== 'staff' || actor.assignedSubjects.includes(subject.code));
+  const subjectCodes = new Set(subjects.map((subject) => subject.code));
+  return { book, students, subjects, scores: scores.filter((score) => subjectCodes.has(score.subject_code)) };
+}
+
+function saveTutorScore(db, actor, input = {}) {
+  const bookId = positiveId(input.bookId, 'Book');
+  const studentId = positiveId(input.studentId, 'Student');
+  const subjectId = positiveId(input.subjectId, 'Subject');
+  const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(bookId);
+  if (!book || book.status !== 'Open') fail('Only open books can be updated.');
+  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+    fail('You are not assigned to this class.');
+  }
+  const student = db.prepare(`
+    SELECT id FROM students WHERE id = ? AND class_name = ? AND status = 'Active' AND deleted_at IS NULL
+  `).get(studentId, book.class_name);
+  if (!student) fail('Choose an active student from this book’s class.');
+  const subject = db.prepare('SELECT id, code FROM subjects WHERE id = ?').get(subjectId);
+  if (!subject) fail('Subject was not found.');
+  if (actor.role === 'staff' && !actor.assignedSubjects.includes(subject.code)) {
+    fail('You are not assigned to this subject.');
+  }
+  const components = book.book_type === 'assessment'
+    ? ['CAT 1', 'CAT 2', 'Group work', 'Project work']
+    : [book.book_type === 'exam' ? 'Examination' : 'Mock'];
+  const component = requiredText(input.component, 'Assessment component', 40);
+  if (!components.includes(component)) fail('Assessment component is not valid for this book.');
+  const score = Number(input.score);
+  const maxScore = Number(input.maxScore);
+  if (!Number.isFinite(score) || !Number.isFinite(maxScore) || maxScore <= 0 || score < 0 || score > maxScore) {
+    fail('Score must be between zero and the maximum score.');
+  }
+  const id = Number(db.prepare(`
+    INSERT INTO tutor_scores (book_id, student_id, subject_id, component, score, max_score)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (book_id, student_id, subject_id, component) DO UPDATE SET
+      score = excluded.score, max_score = excluded.max_score, updated_at = CURRENT_TIMESTAMP
+    RETURNING id
+  `).get(bookId, studentId, subjectId, component, score, maxScore).id);
+  return db.prepare('SELECT * FROM tutor_scores WHERE id = ?').get(id);
+}
+
+function getFinance(db) {
+  const invoices = db.prepare(`
+    SELECT i.id, i.student_id, i.term_id, i.description, i.amount_cents, i.created_at,
+      s.student_no, s.first_name, s.last_name, t.name AS term_name, t.school_year,
+      COALESCE(SUM(p.amount_cents), 0) AS paid_cents
+    FROM fee_invoices i
+    JOIN students s ON s.id = i.student_id
+    LEFT JOIN academic_terms t ON t.id = i.term_id
+    LEFT JOIN payments p ON p.invoice_id = i.id
+    GROUP BY i.id
+    ORDER BY i.created_at DESC, i.id DESC
+  `).all().map((invoice) => ({
+    ...invoice,
+    amount: invoice.amount_cents / 100,
+    paid: invoice.paid_cents / 100,
+    balance: (invoice.amount_cents - invoice.paid_cents) / 100
+  }));
+  const payments = db.prepare(`
+    SELECT p.*, i.description, s.student_no, s.first_name, s.last_name
+    FROM payments p
+    JOIN fee_invoices i ON i.id = p.invoice_id
+    JOIN students s ON s.id = i.student_id
+    ORDER BY p.paid_at DESC, p.id DESC
+  `).all().map((payment) => ({ ...payment, amount: payment.amount_cents / 100 }));
+  return {
+    students: listStudents(db).filter((student) => student.status === 'Active' && !student.deleted_at),
+    terms: db.prepare('SELECT * FROM academic_terms ORDER BY school_year DESC, id DESC').all(),
+    invoices,
+    payments,
+    totals: {
+      invoiced: invoices.reduce((sum, invoice) => sum + invoice.amount, 0),
+      paid: invoices.reduce((sum, invoice) => sum + invoice.paid, 0),
+      outstanding: invoices.reduce((sum, invoice) => sum + invoice.balance, 0)
+    }
+  };
+}
+
+function moneyToCents(value, label) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) fail(`${label} must be a positive amount.`);
+  const cents = Math.round(amount * 100);
+  if (cents < 1) fail(`${label} must be at least GHS 0.01.`);
+  return cents;
+}
+
+function createInvoice(db, input = {}) {
+  const studentId = positiveId(input.studentId, 'Student');
+  if (!db.prepare('SELECT id FROM students WHERE id = ? AND status = ?').get(studentId, 'Active')) {
+    fail('Active student was not found.');
+  }
+  const termId = input.termId ? positiveId(input.termId, 'Term') : null;
+  const description = requiredText(input.description, 'Fee description', 160);
+  const amountCents = moneyToCents(input.amount, 'Invoice amount');
+  const id = Number(db.prepare(`
+    INSERT INTO fee_invoices (student_id, term_id, description, amount_cents)
+    VALUES (?, ?, ?, ?)
+  `).run(studentId, termId, description, amountCents).lastInsertRowid);
+  return db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(id);
+}
+
+function recordPayment(db, input = {}) {
+  const invoiceId = positiveId(input.invoiceId, 'Invoice');
+  const amountCents = moneyToCents(input.amount, 'Payment amount');
+  const method = requiredText(input.method || 'Cash', 'Payment method', 40);
+  const reference = optionalText(input.reference, 'Payment reference', 100);
+  const paidAt = optionalText(input.paidAt, 'Payment date', 10);
+  if (paidAt && !/^\d{4}-\d{2}-\d{2}$/.test(paidAt)) fail('Payment date is invalid.');
+  const record = db.transaction(() => {
+    const invoice = db.prepare('SELECT amount_cents FROM fee_invoices WHERE id = ?').get(invoiceId);
+    if (!invoice) fail('Invoice was not found.');
+    const paidCents = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM payments WHERE invoice_id = ?')
+      .get(invoiceId).cents;
+    if (amountCents > invoice.amount_cents - paidCents) fail('Payment cannot be more than the remaining balance.');
+    const id = Number(db.prepare(`
+      INSERT INTO payments (invoice_id, amount_cents, method, reference, paid_at)
+      VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+    `).run(invoiceId, amountCents, method, reference, paidAt || null).lastInsertRowid);
+    const receiptNo = `9AS-${new Date().getFullYear()}-${String(id).padStart(6, '0')}`;
+    db.prepare('UPDATE payments SET receipt_no = ? WHERE id = ?').run(receiptNo, id);
+    return db.prepare('SELECT * FROM payments WHERE id = ?').get(id);
+  });
+  return record();
+}
+
+function listUsers(db) {
+  return db.prepare('SELECT * FROM users ORDER BY created_at, id').all().map((row) => publicUser(parseUser(row)));
+}
+
+function getAdministratorData(db) {
+  return {
+    users: listUsers(db),
+    classes: listSchoolClasses(db),
+    subjects: db.prepare('SELECT id, name, code, class_level FROM subjects ORDER BY name COLLATE NOCASE').all()
+  };
+}
+
+function permissionList(input, actor) {
+  if (!Array.isArray(input)) fail('Choose valid portal permissions.');
+  const selected = [...new Set(input)];
+  if (selected.some((portal) => !PORTALS.includes(portal))) fail('One or more portal permissions are invalid.');
+  if (actor.role !== 'super_admin' && selected.some((portal) => !actor.permissions.includes(portal))) {
+    fail('You cannot assign permissions you do not have.');
+  }
+  return selected;
+}
+
+function createUser(db, actor, input = {}) {
+  if (input.role !== undefined && !['staff', 'administrator'].includes(input.role)) {
+    fail('Account type is invalid.');
+  }
+  if (actor.role !== 'super_admin' && input.role === 'administrator') {
+    fail('Only the super administrator can create another administrator.');
+  }
+  const name = requiredText(input.name, 'Name');
+  const email = emailValue(input.email);
+  const password = passwordValue(input.password);
+  const role = input.role === 'administrator' && actor.role === 'super_admin' ? 'administrator' : 'staff';
+  const permissions = permissionList(input.permissions, actor);
+  const assignments = validateAssignments(db, { classes: input.assignedClasses, subjects: input.assignedSubjects }, actor.role);
+  if (role === 'staff' && permissions.includes('tutors')
+    && (!assignments.classes.length || !assignments.subjects.length)) {
+    fail('Tutor access requires at least one class and one subject assignment.');
+  }
+  const department = optionalText(input.department, 'Department', 80);
+  const credentials = hashPassword(password);
+  const id = Number(db.prepare(`
+    INSERT INTO users (
+      name, email, password_hash, password_salt, role, permissions, department, assigned_classes, assigned_subjects
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    name,
+    email,
+    credentials.hash,
+    credentials.salt,
+    role,
+    JSON.stringify(permissions),
+    department,
+    JSON.stringify(assignments.classes),
+    JSON.stringify(assignments.subjects)
+  ).lastInsertRowid);
+  return publicUser(getUserById(db, id));
+}
+
+function updateUser(db, actor, input = {}) {
+  const id = positiveId(input.id, 'User');
+  const target = getUserById(db, id);
+  if (!target) fail('User was not found.');
+  if (id === actor.id) fail('You cannot change your own account access.');
+  if (target.role === 'super_admin') fail('Super administrator accounts cannot be changed here.');
+  if (actor.role !== 'super_admin' && target.role === 'administrator') {
+    fail('Only the super administrator can change administrator accounts.');
+  }
+  if (input.active !== undefined && typeof input.active !== 'boolean') {
+    fail('Account status is invalid.');
+  }
+  const permissions = input.permissions === undefined
+    ? target.permissions
+    : permissionList(input.permissions, actor);
+  const assignments = input.assignedClasses === undefined && input.assignedSubjects === undefined
+    ? { classes: target.assignedClasses, subjects: target.assignedSubjects }
+    : validateAssignments(db, {
+      classes: input.assignedClasses ?? target.assignedClasses,
+      subjects: input.assignedSubjects ?? target.assignedSubjects
+    }, actor.role);
+  if (target.role === 'staff' && permissions.includes('tutors')
+    && (!assignments.classes.length || !assignments.subjects.length)) {
+    fail('Tutor access requires at least one class and one subject assignment.');
+  }
+  const active = input.active === undefined ? Number(target.active) : Number(input.active !== false);
+  const department = input.department === undefined
+    ? target.department
+    : optionalText(input.department, 'Department', 80);
+  db.prepare(`
+    UPDATE users SET permissions = ?, active = ?, assigned_classes = ?, assigned_subjects = ?, department = ?
+    WHERE id = ?
+  `).run(
+    JSON.stringify(permissions),
+    active,
+    JSON.stringify(assignments.classes),
+    JSON.stringify(assignments.subjects),
+    department,
+    id
+  );
+  return publicUser(getUserById(db, id));
+}
+
+function updateSchoolName(db, input = {}) {
+  const schoolName = requiredText(input.schoolName, 'School name', 160);
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(schoolName);
+  return { schoolName };
+}
+
+module.exports = {
+  AppError,
+  PORTALS,
+  authenticate,
+  createInitialAdmin,
+  createInvoice,
+  createUser,
+  getAcademics,
+  getBootstrapStatus,
+  getDashboard,
+  getFinance,
+  getSchoolBranding,
+  getSchoolSetupData,
+  getTutorBook,
+  getTutorPortal,
+  getUserById,
+  listAdmissions,
+  listStudents,
+  listUsers,
+  publicUser,
+  recordPayment,
+  saveAcademicRecord,
+  saveAdmission,
+  saveSchoolClass,
+  saveStudent,
+  saveSubject,
+  saveTerm,
+  saveTutorScore,
+  setAdmissionStatus,
+  setSchoolLogos,
+  setStudentDeleted,
+  setStudentStatus,
+  setTutorBookStatus,
+  createTutorBook,
+  updateSchoolName,
+  updateUser
+};

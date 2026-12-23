@@ -1,0 +1,16 @@
+.class-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.school-logo-form {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.user-access-form .check-grid {
+  min-width: 280px;
+}
