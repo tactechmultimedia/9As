@@ -8,13 +8,37 @@ const path = require('node:path');
 const {
   DAY_MS,
   canonicalize,
-  createLicenseService
+  createLicenseService,
+  fingerprintWindowsMachineGuid,
+  machineFingerprint,
+  parseWindowsMachineGuid
 } = require('../src/licensing');
 const { checkForUpdate, validateManifest } = require('../src/update-check');
 
 function temporaryDirectory() {
   return fs.mkdtempSync(path.join(os.tmpdir(), '9as-license-test-'));
 }
+
+test('Windows machine fingerprint is normalized and independent of network adapters', () => {
+  const machineGuid = '01234567-89ab-cdef-0123-456789abcdef';
+  assert.equal(parseWindowsMachineGuid([
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography',
+    `    MachineGuid    REG_SZ    ${machineGuid}`
+  ].join('\n')), machineGuid);
+  assert.throws(() => parseWindowsMachineGuid('registry value missing'), /MachineGuid was not found/);
+  assert.equal(
+    fingerprintWindowsMachineGuid('01234567-89AB-CDEF-0123-456789ABCDEF'),
+    fingerprintWindowsMachineGuid('01234567-89ab-cdef-0123-456789abcdef')
+  );
+  assert.notEqual(
+    fingerprintWindowsMachineGuid('01234567-89ab-cdef-0123-456789abcdef'),
+    fingerprintWindowsMachineGuid('11234567-89ab-cdef-0123-456789abcdef')
+  );
+});
+
+test('machine fingerprint resolves to a SHA-256 identifier', () => {
+  assert.match(machineFingerprint(), /^[a-f0-9]{64}$/);
+});
 
 function signedLicense(privateKey, fingerprint, issuedAt, expiresAt) {
   const payload = {
@@ -148,6 +172,33 @@ test('tampered license state becomes read-only but can be repaired by importing 
     new Date('2027-01-01T00:00:00.000Z')
   );
   assert.equal(service.installLicense(license).status, 'active');
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test('existing licenses remain valid after identity migration when the legacy fingerprint still matches', () => {
+  const directory = temporaryDirectory();
+  const statePath = path.join(directory, 'license-state.json');
+  const keys = crypto.generateKeyPairSync('ed25519');
+  const now = new Date('2026-01-01T00:00:00.000Z');
+  const oldFingerprint = 'a'.repeat(64);
+  const upgradedFingerprint = 'b'.repeat(64);
+  const oldService = createLicenseService({
+    statePath,
+    publicKey: keys.publicKey,
+    fingerprint: oldFingerprint,
+    now: () => now
+  });
+  const license = signedLicense(keys.privateKey, oldFingerprint, now, new Date('2027-01-01T00:00:00.000Z'));
+  assert.equal(oldService.installLicense(license).status, 'active');
+
+  const upgradedService = createLicenseService({
+    statePath,
+    publicKey: keys.publicKey,
+    fingerprint: upgradedFingerprint,
+    legacyFingerprint: oldFingerprint,
+    now: () => now
+  });
+  assert.equal(upgradedService.getStatus().status, 'active');
   fs.rmSync(directory, { recursive: true, force: true });
 });
 

@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -17,13 +18,52 @@ function canonicalize(value) {
   return JSON.stringify(value);
 }
 
-function machineFingerprint() {
+function fingerprintIdentity(identity) {
+  return crypto.createHash('sha256').update(identity).digest('hex');
+}
+
+function legacyMachineFingerprint() {
   const macAddresses = Object.values(os.networkInterfaces()).flat()
     .filter((network) => network && !network.internal && network.mac !== '00:00:00:00:00:00')
     .map((network) => network.mac.toLowerCase())
     .sort();
   const identity = [process.platform, os.arch(), os.hostname(), ...macAddresses].join('|');
-  return crypto.createHash('sha256').update(identity).digest('hex');
+  return fingerprintIdentity(identity);
+}
+
+function fingerprintWindowsMachineGuid(machineGuid) {
+  if (typeof machineGuid !== 'string'
+    || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(machineGuid.trim())) {
+    throw new Error('The Windows machine identifier is invalid.');
+  }
+  return fingerprintIdentity(`windows-machine-guid|${machineGuid.trim().toLowerCase()}`);
+}
+
+function parseWindowsMachineGuid(output) {
+  const match = /\bMachineGuid\s+REG_SZ\s+([^\s]+)/i.exec(output);
+  if (!match) throw new Error('Windows MachineGuid was not found.');
+  return match[1];
+}
+
+function windowsMachineGuid() {
+  let output;
+  try {
+    output = execFileSync('reg.exe', [
+      'query',
+      'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+      '/v',
+      'MachineGuid'
+    ], { encoding: 'utf8', windowsHide: true });
+  } catch (error) {
+    throw new Error('Unable to read the stable Windows machine identifier.', { cause: error });
+  }
+  return parseWindowsMachineGuid(output);
+}
+
+function machineFingerprint() {
+  return process.platform === 'win32'
+    ? fingerprintWindowsMachineGuid(windowsMachineGuid())
+    : legacyMachineFingerprint();
 }
 
 function parseEnvelope(value) {
@@ -61,10 +101,24 @@ function verifyLicense(value, { publicKey = LICENSE_PUBLIC_KEY, fingerprint, now
   return { envelope, payload, issuedAt, expiresAt };
 }
 
+function verifyLicenseForFingerprints(value, options) {
+  const { fingerprints, publicKey, now } = options;
+  let verificationError;
+  for (const fingerprint of fingerprints) {
+    try {
+      return verifyLicense(value, { publicKey, fingerprint, now });
+    } catch (error) {
+      verificationError = error;
+    }
+  }
+  throw verificationError || new Error('The license could not be verified.');
+}
+
 function createLicenseService({
   statePath,
   publicKey = LICENSE_PUBLIC_KEY,
   fingerprint = machineFingerprint(),
+  legacyFingerprint = process.platform === 'win32' ? legacyMachineFingerprint() : null,
   now = () => new Date(),
   encodeState = (state) => JSON.stringify({ format: 'plain-v1', state }),
   decodeState = (text) => {
@@ -143,7 +197,11 @@ function createLicenseService({
     if (state.license) {
       let verified;
       try {
-        verified = verifyLicense(state.license, { publicKey, fingerprint, now: currentTime });
+        verified = verifyLicenseForFingerprints(state.license, {
+          publicKey,
+          fingerprints: [...new Set([fingerprint, legacyFingerprint].filter(Boolean))],
+          now: currentTime
+        });
       } catch {
         return {
           status: 'invalid',
@@ -241,6 +299,8 @@ module.exports = {
   RENEWAL_GRACE_DAYS,
   canonicalize,
   createLicenseService,
+  fingerprintWindowsMachineGuid,
   machineFingerprint,
+  parseWindowsMachineGuid,
   verifyLicense
 };

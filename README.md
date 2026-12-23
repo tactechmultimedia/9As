@@ -60,7 +60,7 @@ The NSIS installer is written to `dist/`. The included GitHub Actions workflow r
 
 ## Offline license and update releases
 
-The app starts a 14-day trial on first launch. A signed license is annual and costs **GH₵200 per computer**. Licenses are bound to a device fingerprint. After expiry, the app provides a 14-day renewal grace period; after that, ordinary database changes are blocked, but school records remain readable and can still be backed up. If the first Super Admin setup has not yet been completed, that one-time setup remains available so the school can sign in and import a license. License state is stored in the per-user app-data folder, separately from `9as.sqlite`. A valid license can be imported from the Administrator portal while the app is read-only.
+The app starts a 14-day trial on first launch. A signed license is annual and costs **GH₵200 per computer**. On Windows, licenses are bound to a fingerprint derived from the Windows machine identifier, so ordinary network-adapter changes do not invalidate activation. Existing licenses using the previous adapter-based fingerprint remain accepted when that legacy fingerprint still matches. After expiry, the app provides a 14-day renewal grace period; after that, ordinary database changes are blocked, but school records remain readable and can still be backed up. If the first Super Admin setup has not yet been completed, that one-time setup remains available so the school can sign in and import a license. License state is stored in the per-user app-data folder, separately from `9as.sqlite`. A valid license can be imported from the Administrator portal while the app is read-only.
 
 To issue a license offline:
 
@@ -79,7 +79,7 @@ The offline license check detects invalid signatures, a different device fingerp
 
 The app checks `https://nineace.web.app/updates/latest.json` at most once per 24 hours. If a newer version is available, the user is prompted to download its HTTPS installer; installation is never automatic. The SQLite database remains under the user's app-data directory, outside the installation folder.
 
-To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.2`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
+To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.3`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
 
 ## Windows code signing
 
