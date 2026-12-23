@@ -75,11 +75,15 @@ jobs:
             [System.Management.Automation.SignatureStatus]::Valid,
             [System.Management.Automation.SignatureStatus]::NotTrusted
           )
-          if ($signature.Status -notin $acceptableStatuses) {
+          $expectedSelfSignedRootStatus = (
+            $signature.Status -eq [System.Management.Automation.SignatureStatus]::UnknownError -and
+            $signature.StatusMessage -like "*root certificate which is not trusted by the trust provider*"
+          )
+          if ($signature.Status -notin $acceptableStatuses -and -not $expectedSelfSignedRootStatus) {
             throw "Windows installer signature verification failed: $($signature.Status) $($signature.StatusMessage)"
           }
-          if ($signature.Status -eq [System.Management.Automation.SignatureStatus]::NotTrusted) {
-            Write-Host "Signature and file hash are valid; the self-signed certificate is not trusted on this temporary runner."
+          if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+            Write-Host "Installer signer matches the configured certificate; the runner reports the expected self-signed-root trust status."
           }
       - name: Upload installer
         uses: actions/upload-artifact@v4
