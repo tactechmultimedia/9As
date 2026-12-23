@@ -10,7 +10,7 @@
     "start": "electron .",
     "test": "node scripts/run-electron-tests.js",
     "postinstall": "electron-builder install-app-deps",
-    "dist:win": "electron-builder --win nsis --x64"
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0"
