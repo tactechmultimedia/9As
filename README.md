@@ -60,20 +60,55 @@ The NSIS installer is written to `dist/`. The included GitHub Actions workflow r
 
 ## Windows code signing
 
-The GitHub Actions workflow requires a trusted Windows code-signing certificate and fails rather than producing an unsigned installer when its signing secrets are missing. Obtain a PFX code-signing certificate for Tac Tech Multimedia from a trusted certificate authority; a self-signed certificate will not establish a trusted publisher for users.
+The GitHub Actions workflow requires a Windows code-signing PFX and fails rather than producing an unsigned installer when its signing secrets are missing. A self-signed certificate can sign the installer, but it is not automatically trusted by Windows. The workflow trusts its public certificate only on the temporary CI runner for signature verification; each school computer must separately trust the public certificate.
 
-On a secure machine, convert the PFX to one-line Base64 without sharing or committing the result:
+On Ubuntu, create a password-protected self-signed certificate outside the repository:
 
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("certificate.pfx"))
+```sh
+umask 077
+mkdir -p "$HOME/9as-signing"
+cd "$HOME/9as-signing"
+openssl genrsa -aes256 -out 9as-signing.key 3072
+cat > codesign.cnf <<'EOF'
+[req]
+prompt = no
+distinguished_name = subject
+x509_extensions = code_signing
+
+[subject]
+CN = Tac Tech Multimedia 9As Code Signing
+O = Tac Tech Multimedia
+C = GH
+
+[code_signing]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = codeSigning
+subjectKeyIdentifier = hash
+EOF
+openssl req -new -x509 -sha256 -days 3650 \
+  -key 9as-signing.key -out 9as-signing.crt \
+  -config codesign.cnf -extensions code_signing
+openssl pkcs12 -export -out 9as-signing.pfx \
+  -inkey 9as-signing.key -in 9as-signing.crt \
+  -name "Tac Tech Multimedia 9As Code Signing"
+openssl x509 -in 9as-signing.crt -outform DER -out 9as-signing.cer
 ```
 
-In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
+OpenSSL prompts for the private-key password and the PFX export password. The latter is the password used by GitHub Actions. Keep the `.key` and `.pfx` private; never commit or send them.
 
-- `WINDOWS_CERTIFICATE_BASE64`: the Base64 PFX content
-- `WINDOWS_CERTIFICATE_PASSWORD`: the PFX password
+Add these repository secrets under **Settings → Secrets and variables → Actions**. The `base64` commands print one-line values for pasting into GitHub; do not paste them into chat:
 
-The workflow passes these secrets to electron-builder for Windows Authenticode signing. Never commit the PFX or its password.
+```sh
+base64 -w 0 9as-signing.pfx
+base64 -w 0 9as-signing.cer
+```
+
+- `WINDOWS_CERTIFICATE_BASE64`: output for the PFX
+- `WINDOWS_CERTIFICATE_PASSWORD`: PFX export password
+- `WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64`: output for the DER `.cer`
+
+Before installing 9As on a Windows computer, verify the certificate's SHA-256 fingerprint with the school through a trusted channel, then have an administrator install `9as-signing.cer` into both **Trusted Root Certification Authorities** and **Trusted Publishers**. Do not have the app install its own certificate. Self-signing does not build Microsoft SmartScreen reputation, so SmartScreen warnings may still appear.
 
 ## Local data and account notes
 

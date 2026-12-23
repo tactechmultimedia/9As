@@ -28,12 +28,40 @@ jobs:
         env:
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64 }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)) {
             throw "Missing repository secret WINDOWS_CERTIFICATE_BASE64."
           }
           if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
             throw "Missing repository secret WINDOWS_CERTIFICATE_PASSWORD."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64)) {
+            throw "Missing repository secret WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64."
+          }
+      - name: Trust signing certificate for CI verification
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64 }}
+        run: |
+          $certificateBytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PUBLIC_DER_BASE64)
+          $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certificateBytes)
+          $storeNames = @([System.Security.Cryptography.X509Certificates.StoreName]::TrustedPublisher)
+          if ($certificate.Subject -eq $certificate.Issuer) {
+            $storeNames += [System.Security.Cryptography.X509Certificates.StoreName]::Root
+          }
+          foreach ($storeName in $storeNames) {
+            $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+              $storeName,
+              [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+            )
+            $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            try {
+              $store.Add($certificate)
+            }
+            finally {
+              $store.Close()
+            }
           }
       - name: Build Windows installer
         run: npm run dist:win
