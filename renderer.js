@@ -162,7 +162,7 @@ function applyLicenseRestrictions() {
   });
   const writeActions = new Set([
     'admission-status', 'new-admission', 'edit-student', 'student-status', 'student-delete',
-    'new-student', 'edit-term', 'edit-subject', 'new-invoice', 'record-payment',
+    'new-student', 'restore-student', 'import-confirm', 'edit-term', 'edit-subject', 'new-invoice', 'record-payment',
     'tutor-book-status', 'toggle-user'
   ]);
   appRoot.querySelectorAll('button[data-action]').forEach((button) => {
@@ -402,6 +402,7 @@ function initialize() {
   modalRoot.addEventListener('click', handleClick);
   appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
   appRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.changeMockNumber?.(event));
+  appRoot.addEventListener('input', (event) => window.NineAsPortals[state.page]?.input?.(event, portalEnvironment));
   modalRoot.addEventListener('change', (event) => window.NineAsPortals[state.page]?.change?.(event));
   attachSearchHandler(appRoot);
   attachSearchHandler(authRoot);

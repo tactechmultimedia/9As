@@ -79,6 +79,16 @@ function initializeDatabase(db) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS admissions_audit (
+      id INTEGER PRIMARY KEY,
+      actor_id INTEGER,
+      actor_name TEXT NOT NULL,
+      actor_email TEXT NOT NULL,
+      action TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS school_classes (
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -163,6 +173,7 @@ function initializeDatabase(db) {
 
     CREATE INDEX IF NOT EXISTS idx_admissions_status ON admissions(status);
     CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_name);
+    CREATE INDEX IF NOT EXISTS idx_admissions_audit_created ON admissions_audit(created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
     CREATE INDEX IF NOT EXISTS idx_fee_invoices_student ON fee_invoices(student_id);
     CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);

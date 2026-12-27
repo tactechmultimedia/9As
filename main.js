@@ -19,6 +19,11 @@ const mutatingChannels = new Set([
   'school:save-logos',
   'admissions:save',
   'admissions:set-status',
+  'admissions:save-student',
+  'admissions:set-student-status',
+  'admissions:set-student-deleted',
+  'admissions:import-students',
+  'admissions:change-password',
   'students:save',
   'students:set-status',
   'students:set-deleted',
@@ -78,6 +83,21 @@ function requirePortal(event, portal) {
   return user;
 }
 
+function requireSuperAdmin(event) {
+  const user = currentUser(event);
+  if (user.role !== 'super_admin') throw new Error('This Admissions administration tool is restricted to the Super Admin.');
+  return user;
+}
+
+function admissionMutation(event, action, operation, describe, adminOnly = false) {
+  const actor = adminOnly ? requireSuperAdmin(event) : requirePortal(event, 'admissions');
+  return db.transaction(() => {
+    const result = operation(actor);
+    store.recordAdmissionAudit(db, { actor, action, details: describe(result) });
+    return result;
+  })();
+}
+
 function register(name, callback) {
   ipcMain.handle(name, async (event, ...args) => {
     try {
@@ -125,16 +145,104 @@ function registerHandlers() {
   });
 
   register('admissions:list', (event) => {
-    requirePortal(event, 'admissions');
-    return { applications: store.listAdmissions(db), classes: store.getSchoolSetupData(db).classes };
+    const actor = requirePortal(event, 'admissions');
+    return {
+      applications: store.listAdmissions(db),
+      students: store.listActiveStudents(db),
+      archivedStudents: [],
+      archivedCount: actor.role === 'super_admin' ? store.countArchivedStudents(db) : 0,
+      audit: [],
+      classes: store.getSchoolSetupData(db).classes
+    };
   });
-  register('admissions:save', (event, input) => {
-    requirePortal(event, 'admissions');
-    return store.saveAdmission(db, input);
+  register('admissions:list-deleted', (event) => {
+    requireSuperAdmin(event);
+    return store.listArchivedStudents(db);
   });
-  register('admissions:set-status', (event, input) => {
+  register('admissions:list-audit', (event) => {
+    requireSuperAdmin(event);
+    return store.listAdmissionsAudit(db);
+  });
+  register('admissions:save', (event, input = {}) => {
+    return admissionMutation(event, input.id ? 'Application updated' : 'Application created',
+      () => store.saveAdmission(db, input),
+      (result) => `Application ${result.application_no} (record ${result.id})`);
+  });
+  register('admissions:set-status', (event, input = {}) => {
+    return admissionMutation(event, `Application ${input.status}`,
+      () => store.setAdmissionStatus(db, input),
+      (result) => `Application record ${result.admission.id}; student ${result.studentId || 'not enrolled'}`);
+  });
+  register('admissions:save-student', (event, input = {}) => {
+    return admissionMutation(event, input.id ? 'Student updated' : 'Student created',
+      () => store.saveStudent(db, input),
+      (student) => `${student.student_no} (record ${student.id})`);
+  });
+  register('admissions:set-student-status', (event, input = {}) => {
+    return admissionMutation(event, `Student status set to ${input.status}`,
+      () => store.setStudentStatus(db, input),
+      (student) => `${student.student_no} (record ${student.id})`);
+  });
+  register('admissions:set-student-deleted', (event, input = {}) => {
+    const adminOnly = input.deleted === false;
+    return admissionMutation(event, input.deleted ? 'Student archived' : 'Student restored',
+      () => store.setStudentDeleted(db, input),
+      (student) => `${student.student_no} (record ${student.id})`, adminOnly);
+  });
+  register('admissions:import-students', (event, input) => {
+    return admissionMutation(event, 'Students imported',
+      () => store.importStudents(db, input),
+      (students) => `${students.length} student record${students.length === 1 ? '' : 's'}`, true);
+  });
+  register('admissions:change-password', (event, input) => {
+    return admissionMutation(event, 'Account password changed',
+      (actor) => store.changeOwnPassword(db, actor, input),
+      () => 'Current user changed their password');
+  });
+  register('admissions:export-report', async (event, filters) => {
     requirePortal(event, 'admissions');
-    return store.setAdmissionStatus(db, input);
+    const rows = store.getAdmissionReport(db, filters);
+    const headers = [
+      'Student number', 'First name', 'Other names', 'Last name', 'Gender', 'Date of birth',
+      'Class', 'School year', 'Admission date', 'Guardian', 'Guardian phone', "Mother's name",
+      "Mother's phone", "Father's name", "Father's phone", 'Parent email', 'Address', 'Status'
+    ];
+    const columns = [
+      'student_no', 'first_name', 'other_names', 'last_name', 'gender', 'date_of_birth',
+      'class_name', 'school_year', 'admission_date', 'guardian_name', 'guardian_phone',
+      'mother_name', 'mother_phone', 'father_name', 'father_phone', 'parent_email', 'address', 'status'
+    ];
+    const csvCell = (value) => {
+      let text = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const content = [headers, ...rows.map((row) => columns.map((column) => row[column]))]
+      .map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Export student report',
+      defaultPath: `9as-student-report-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.writeFile(result.filePath, `\uFEFF${content}\r\n`, { encoding: 'utf8', mode: 0o600 });
+    return { filePath: result.filePath, count: rows.length };
+  });
+  register('admissions:export-template', async (event) => {
+    requireSuperAdmin(event);
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Save student import template',
+      defaultPath: '9as-student-import-template.csv',
+      filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    const headers = [
+      'first_name', 'last_name', 'other_names', 'class', 'gender', 'date_of_birth', 'school_year',
+      'admission_date', 'guardian_name', 'guardian_phone', 'mother_name', 'mother_phone',
+      'mother_residence', 'father_name', 'father_phone', 'father_residence', 'parent_email', 'address'
+    ];
+    await fs.writeFile(result.filePath, `\uFEFF${headers.join(',')}\r\n`, { encoding: 'utf8', mode: 0o600 });
+    return { filePath: result.filePath };
   });
 
   register('students:list', (event) => {

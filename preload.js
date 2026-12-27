@@ -19,8 +19,17 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   saveSchoolClass: invoke('school:save-class'),
   admissions: Object.freeze({
     list: invoke('admissions:list'),
+    listDeleted: invoke('admissions:list-deleted'),
+    listAudit: invoke('admissions:list-audit'),
     save: invoke('admissions:save'),
-    setStatus: invoke('admissions:set-status')
+    setStatus: invoke('admissions:set-status'),
+    saveStudent: invoke('admissions:save-student'),
+    setStudentStatus: invoke('admissions:set-student-status'),
+    setStudentDeleted: invoke('admissions:set-student-deleted'),
+    importStudents: invoke('admissions:import-students'),
+    changePassword: invoke('admissions:change-password'),
+    exportReport: invoke('admissions:export-report'),
+    exportTemplate: invoke('admissions:export-template')
   }),
   students: Object.freeze({
     list: invoke('students:list'),

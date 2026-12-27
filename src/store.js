@@ -273,12 +273,38 @@ function admissionValues(input) {
     fatherResidence: optionalText(input.fatherResidence, "Father's residence", 500),
     parentEmail: optionalEmail(input.parentEmail, 'parent email'),
     address: optionalText(input.address, 'Address', 500),
-    photo: validateImage(input.photo, 'Applicant photo')
+    photo: validateImage(input.photo, 'Applicant photo'),
+    photoCleared: Number(input.photoCleared === true || input.photoCleared === 'true')
   };
 }
 
 function saveAdmission(db, input = {}) {
   const values = admissionValues(input);
+  if (input.id) {
+    const id = positiveId(input.id, 'Application');
+    const existing = db.prepare('SELECT status FROM admissions WHERE id = ?').get(id);
+    if (!existing) fail('Admission application was not found.');
+    if (existing.status === 'Accepted') fail('Edit this learner from the student register.');
+    db.prepare(`
+      UPDATE admissions SET first_name = @firstName, last_name = @lastName, other_names = @otherNames,
+        gender = @gender, date_of_birth = @dateOfBirth, class_name = @className,
+        guardian_name = @guardianName, guardian_phone = @guardianPhone, address = @address,
+        school_year = @schoolYear, admission_date = @admissionDate,
+        mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
+        father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
+        parent_email = @parentEmail,
+        photo_mime_type = CASE WHEN @photoCleared THEN '' WHEN @photoData IS NOT NULL THEN @photoMimeType ELSE photo_mime_type END,
+        photo_data = CASE WHEN @photoCleared THEN NULL WHEN @photoData IS NOT NULL THEN @photoData ELSE photo_data END,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = @id
+    `).run({
+      ...values,
+      photoMimeType: values.photo?.mimeType || '',
+      photoData: values.photo?.data || null,
+      id
+    });
+    return db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
+  }
   const save = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO admissions (
@@ -357,8 +383,28 @@ function listStudents(db) {
     .map((row) => ({ ...row, photo: imageDataUrl(row) }));
 }
 
+function listActiveStudents(db) {
+  return db.prepare(`
+    SELECT * FROM students WHERE deleted_at IS NULL
+    ORDER BY last_name COLLATE NOCASE, first_name COLLATE NOCASE
+  `).all().map((row) => ({ ...row, photo: imageDataUrl(row) }));
+}
+
+function listArchivedStudents(db) {
+  return db.prepare(`
+    SELECT * FROM students WHERE deleted_at IS NOT NULL
+    ORDER BY deleted_at DESC, last_name COLLATE NOCASE, first_name COLLATE NOCASE
+  `).all().map((row) => ({ ...row, photo: imageDataUrl(row) }));
+}
+
+function countArchivedStudents(db) {
+  return db.prepare('SELECT COUNT(*) AS count FROM students WHERE deleted_at IS NOT NULL').get().count;
+}
+
 function studentValues(input) {
   const photo = input.photo ? validateImage(input.photo, 'Student photo') : null;
+  const status = input.status === undefined ? null : input.status;
+  if (status !== null && !['Active', 'Inactive'].includes(status)) fail('Student status is invalid.');
   return {
     studentNo: optionalText(input.studentNo, 'Student number', 40),
     firstName: personName(input.firstName, 'First name'),
@@ -379,8 +425,9 @@ function studentValues(input) {
     fatherResidence: optionalText(input.fatherResidence, 'Father residence', 500),
     parentEmail: optionalEmail(input.parentEmail, 'parent email'),
     address: optionalText(input.address, 'Address', 500),
+    status,
     photo,
-    photoCleared: input.photoCleared === true || input.photoCleared === 'true'
+    photoCleared: Number(input.photoCleared === true || input.photoCleared === 'true')
   };
 }
 
@@ -398,6 +445,7 @@ function saveStudent(db, input = {}) {
         mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
         father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
         parent_email = @parentEmail, address = @address,
+        status = COALESCE(@status, status),
         photo_mime_type = CASE WHEN @photoCleared THEN '' WHEN @photoData IS NOT NULL THEN @photoMimeType ELSE photo_mime_type END,
         photo_data = CASE WHEN @photoCleared THEN NULL WHEN @photoData IS NOT NULL THEN @photoData ELSE photo_data END,
         updated_at = CURRENT_TIMESTAMP
@@ -454,6 +502,94 @@ function setStudentDeleted(db, input = {}) {
   `).run(input.deleted ? new Date().toISOString() : null, id);
   if (result.changes === 0) fail('Student was not found.');
   return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+}
+
+function importStudents(db, input = {}) {
+  if (!Array.isArray(input.students) || input.students.length === 0) fail('Choose at least one student to import.');
+  if (input.students.length > 500) fail('Import files may contain no more than 500 students at a time.');
+  const importRows = db.transaction(() => input.students.map((student, index) => {
+    try {
+      if (!student || typeof student !== 'object' || Array.isArray(student) || student.id) {
+        fail('Each import row must contain new student details only.');
+      }
+      return saveStudent(db, student);
+    } catch (error) {
+      fail(`Import row ${index + 1}: ${error.message}`);
+    }
+  }));
+  return importRows();
+}
+
+function recordAdmissionAudit(db, input = {}) {
+  const actor = input.actor;
+  if (!actor || !Number.isSafeInteger(actor.id)) fail('Audit actor is invalid.');
+  const action = requiredText(input.action, 'Audit action', 80);
+  const details = optionalText(input.details, 'Audit details', 500);
+  db.prepare(`
+    INSERT INTO admissions_audit (actor_id, actor_name, actor_email, action, details)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(actor.id, requiredText(actor.name, 'Audit user', 120), emailValue(actor.email), action, details);
+}
+
+function listAdmissionsAudit(db) {
+  return db.prepare(`
+    SELECT id, actor_name, actor_email, action, details, created_at
+    FROM admissions_audit ORDER BY created_at DESC, id DESC LIMIT 1000
+  `).all();
+}
+
+function changeOwnPassword(db, actor, input = {}) {
+  if (typeof input.currentPassword !== 'string' || typeof input.newPassword !== 'string') {
+    fail('Enter your current password and a new password.');
+  }
+  const newPassword = passwordValue(input.newPassword);
+  if (input.newPassword !== input.confirmPassword) fail('New passwords do not match.');
+  if (input.currentPassword === newPassword) fail('Choose a password different from your current one.');
+  const row = db.prepare('SELECT password_hash, password_salt FROM users WHERE id = ? AND active = 1').get(actor.id);
+  if (!row) fail('This account is no longer active.');
+  const supplied = crypto.scryptSync(input.currentPassword, Buffer.from(row.password_salt, 'hex'), 64);
+  const expected = Buffer.from(row.password_hash, 'hex');
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    fail('Current password is incorrect.');
+  }
+  const credentials = hashPassword(newPassword);
+  db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?')
+    .run(credentials.hash, credentials.salt, actor.id);
+  return true;
+}
+
+function getAdmissionReport(db, input = {}) {
+  const conditions = ['deleted_at IS NULL'];
+  const values = {};
+  const fromDate = input.fromDate ? dateValue(input.fromDate, 'Start date') : '';
+  const toDate = input.toDate ? dateValue(input.toDate, 'End date') : '';
+  if (fromDate && toDate && fromDate > toDate) fail('Start date cannot be after end date.');
+  const filters = [
+    ['className', 'class_name'],
+    ['gender', 'gender'],
+    ['schoolYear', 'school_year']
+  ];
+  for (const [key, column] of filters) {
+    if (input[key]) {
+      conditions.push(`${column} = @${key}`);
+      values[key] = optionalText(input[key], key, 100);
+    }
+  }
+  if (fromDate) {
+    conditions.push('admission_date >= @fromDate');
+    values.fromDate = fromDate;
+  }
+  if (toDate) {
+    conditions.push('admission_date <= @toDate');
+    values.toDate = toDate;
+  }
+  return db.prepare(`
+    SELECT student_no, first_name, other_names, last_name, gender, date_of_birth, class_name,
+      school_year, admission_date, guardian_name, guardian_phone, mother_name, mother_phone,
+      father_name, father_phone, parent_email, address, status
+    FROM students WHERE ${conditions.join(' AND ')}
+    ORDER BY class_name COLLATE NOCASE, last_name COLLATE NOCASE, first_name COLLATE NOCASE
+  `).all(values);
 }
 
 function listSchoolClasses(db) {
@@ -893,6 +1029,7 @@ module.exports = {
   AppError,
   PORTALS,
   authenticate,
+  changeOwnPassword,
   createInitialAdmin,
   createInvoice,
   createUser,
@@ -900,6 +1037,7 @@ module.exports = {
   getAdministratorData,
   getBootstrapStatus,
   getDashboard,
+  getAdmissionReport,
   getFinance,
   getSchoolBranding,
   getSchoolSetupData,
@@ -907,12 +1045,18 @@ module.exports = {
   getTutorPortal,
   getUserById,
   listAdmissions,
+  listAdmissionsAudit,
+  listActiveStudents,
+  listArchivedStudents,
   listStudents,
+  countArchivedStudents,
   listUsers,
   publicUser,
   recordPayment,
   saveAcademicRecord,
   saveAdmission,
+  importStudents,
+  recordAdmissionAudit,
   saveSchoolClass,
   saveStudent,
   saveSubject,

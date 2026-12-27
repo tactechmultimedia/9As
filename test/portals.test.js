@@ -11,6 +11,7 @@ function loadPortals() {
   for (const portal of ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']) {
     vm.runInContext(source(`portals/${portal}/renderer.js`), context);
   }
+  context.window.nineAs = { admissions: { listDeleted: () => [], listAudit: () => [] } };
   return context.window.NineAsPortals;
 }
 
@@ -31,6 +32,8 @@ test('each isolated portal renderer produces its own page and local workflow', (
     data: {
       applications: [],
       students: [],
+      archivedStudents: [],
+      audit: [],
       classes: ['Basic 1'],
       terms: [],
       subjects: [],
@@ -55,6 +58,45 @@ test('each isolated portal renderer produces its own page and local workflow', (
     const markup = portals[portalName].render(environment.data, environment);
     assert.match(markup, new RegExp(expectedContent, 'i'), `${portalName} page renders its own content`);
   }
+});
+
+test('Admissions contains isolated directory, reporting, recovery, import, audit, backup, and settings views', async () => {
+  const portals = loadPortals();
+  const data = {
+    applications: [],
+    students: [],
+    archivedStudents: [],
+    audit: [],
+    classes: ['Basic 1']
+  };
+  const environment = {
+    data,
+    user: { id: 1, name: 'Owner', email: 'owner@example.com', role: 'super_admin', permissions: [] },
+    call: async (operation) => operation(),
+    render() {}
+  };
+  const expected = {
+    dashboard: 'Admissions dashboard',
+    applications: 'Applications',
+    students: 'Student directory',
+    reports: 'Student report',
+    deleted: 'Archived students',
+    import: 'Import student records',
+    audit: 'Admissions activity',
+    backup: 'Back up the school database',
+    settings: 'Change password'
+  };
+  for (const [view, content] of Object.entries(expected)) {
+    await portals.admissions.click('admissions-view', { dataset: { view } }, environment);
+    assert.match(portals.admissions.render(data, environment), new RegExp(content, 'i'));
+  }
+  await portals.admissions.click('admissions-view', { dataset: { view: 'audit' } }, environment);
+  const admissionsStaff = { ...environment, user: { ...environment.user, id: 2, role: 'staff', permissions: ['admissions'] } };
+  await assert.rejects(
+    portals.admissions.click('admissions-view', { dataset: { view: 'audit' } }, admissionsStaff),
+    /restricted to the Super Admin/
+  );
+  assert.match(portals.admissions.render(data, admissionsStaff), /Admissions dashboard/);
 });
 
 test('initial setup requests school logos and UI is built without SMS network assets', () => {

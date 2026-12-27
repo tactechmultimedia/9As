@@ -95,6 +95,98 @@ test('accepting an admission creates exactly one student and status can be resto
   db.close();
 });
 
+test('admission edits update pending details, while accepted applications must be edited as students', () => {
+  const { db } = createStore();
+  const application = store.saveAdmission(db, {
+    firstName: 'Ama', lastName: 'Mensah', className: 'Basic 4', guardianPhone: '0240000000'
+  });
+  const updated = store.saveAdmission(db, {
+    id: application.id,
+    firstName: 'Ama-K', lastName: 'Mensah', className: 'Basic 5', guardianPhone: '0240000001'
+  });
+  assert.equal(updated.first_name, 'Ama-K');
+  assert.equal(updated.class_name, 'Basic 5');
+  store.setAdmissionStatus(db, { id: application.id, status: 'Accepted' });
+  assert.throws(() => store.saveAdmission(db, {
+    id: application.id, firstName: 'Ama', lastName: 'Mensah', className: 'Basic 5'
+  }), /Edit this learner from the student register/);
+  db.close();
+});
+
+test('bulk student import is all-or-nothing and preserves validation errors', () => {
+  const { db } = createStore();
+  assert.throws(() => store.importStudents(db, { students: [
+    { firstName: 'Akua', lastName: 'Mensah', className: 'Basic 2' },
+    { firstName: 'Kojo2', lastName: 'Owusu', className: 'Basic 2' }
+  ] }), /Import row 2: First name may contain letters/);
+  assert.equal(store.listStudents(db).length, 0);
+
+  const imported = store.importStudents(db, { students: [
+    { firstName: 'Akua', lastName: 'Mensah', className: 'Basic 2' },
+    { firstName: 'Kojo', lastName: 'Owusu', className: 'Basic 3' }
+  ] });
+  assert.equal(imported.length, 2);
+  assert.equal(new Set(imported.map((student) => student.student_no)).size, 2);
+  db.close();
+});
+
+test('student edits can change status and remove an existing photo', () => {
+  const { db } = createStore();
+  const student = store.saveStudent(db, {
+    firstName: 'Ama', lastName: 'Owusu', className: 'Basic 3',
+    photo: { name: 'student.png', data: logo }
+  });
+  const updated = store.saveStudent(db, {
+    id: student.id, firstName: 'Ama', lastName: 'Owusu', className: 'Basic 3',
+    status: 'Inactive', photoCleared: true
+  });
+  assert.equal(updated.status, 'Inactive');
+  assert.equal(updated.photo_data, null);
+  assert.equal(updated.photo_mime_type, '');
+  db.close();
+});
+
+test('admissions activity is recorded and student reports honor the selected filters', () => {
+  const { db, admin } = createStore();
+  store.saveStudent(db, {
+    firstName: 'Esi', lastName: 'Owusu', className: 'Basic 6', gender: 'Female',
+    schoolYear: '2026/2027', admissionDate: '2026-09-01'
+  });
+  store.saveStudent(db, {
+    firstName: 'Yaw', lastName: 'Boateng', className: 'JHS 1', gender: 'Male',
+    schoolYear: '2026/2027', admissionDate: '2026-09-02'
+  });
+  store.recordAdmissionAudit(db, {
+    actor: admin, action: 'Student created', details: '9AS-2026-00001'
+  });
+  assert.equal(store.listAdmissionsAudit(db)[0].actor_email, admin.email);
+  assert.equal(store.getAdmissionReport(db, { className: 'Basic 6', gender: 'Female' }).length, 1);
+  assert.equal(store.getAdmissionReport(db, { fromDate: '2026-09-02' }).length, 1);
+  assert.throws(() => store.getAdmissionReport(db, {
+    fromDate: '2026-09-03', toDate: '2026-09-01'
+  }), /Start date cannot be after end date/);
+  db.close();
+});
+
+test('account settings changes a password only after verifying the current password', () => {
+  const { db, admin } = createStore();
+  assert.throws(() => store.changeOwnPassword(db, admin, {
+    currentPassword: 'wrong password', newPassword: 'another strong password',
+    confirmPassword: 'another strong password'
+  }), /Current password is incorrect/);
+  store.changeOwnPassword(db, admin, {
+    currentPassword: 'correct horse battery', newPassword: 'another strong password',
+    confirmPassword: 'another strong password'
+  });
+  assert.throws(() => store.authenticate(db, {
+    email: admin.email, password: 'correct horse battery'
+  }), /incorrect/);
+  assert.equal(store.authenticate(db, {
+    email: admin.email, password: 'another strong password'
+  }).id, admin.id);
+  db.close();
+});
+
 test('person names and calendar dates are validated server-side', () => {
   const { db } = createStore();
   assert.throws(() => store.saveStudent(db, {
