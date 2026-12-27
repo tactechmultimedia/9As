@@ -7,7 +7,7 @@
 - **First-run setup:** creates the local database, requires the registered school name, primary crest/logo, motto, ownership type, and school/GES code, then creates the first Super Admin account. Optional address, contact, headmaster, bursar, stamp, bank/Mobile Money, and TIN details can be skipped and completed later. School profile images are stored in SQLite; uploaded SVG logos/signatures/stamps are sanitized and converted to WebP. `assets/logo.png` is used for in-app branding and `assets/app.ico` is the high-contrast Windows app icon.
 - **Admissions:** register applicants with a photo and family/contact details, then accept or reject applications. Accepting an application copies those details and the photo into a student record with a unique student number.
 - **Students:** build custom student queries with selectable columns, class/status/year/gender filters, global search, sorting, and pagination; save private/shared queries, export CSV or printable PDF reports, view Super Admin statistics, and manage student records. Statuses include Active, Inactive, Complete, and Archived.
-- **Academics:** manage academic terms and subjects, set the current term, and save scores and remarks by student, term, and subject.
+- **Academics:** bulk-enter and edit class report sheets with 50-mark class and exam components, attendance, promotion, draft/published status, rankings, filters, CSV exports, printable report cards, class analytics, and deleted-record recovery. Manage JHS Mock 1–20 or custom mock results with marks out of 100, publishing, rankings, report cards, GES aggregate summaries, results sheets, exports, and recovery. The Exams dashboard is marked Coming soon. Existing subject score records are retained and displayed as legacy marks.
 - **Finance:** create student fee invoices, print bills with configured payment instructions, record dated cash/mobile-money/bank/cheque payments, track balances, and issue printable receipts with receipt numbers. Overpayments are rejected.
 - **Tutors:** create class assessment, examination, and mock books; enter marks for assigned students and subjects; close, reopen, archive, and restore books. Assessment components include CAT 1, CAT 2, group work, and project work.
 - **Administrator:** edit the complete school profile and logos, use the prefilled Nursery-to-JHS class list (and add custom classes), create staff accounts, assign portal permissions, and scope tutor accounts to assigned classes and subjects.
@@ -25,7 +25,7 @@ renderer.js              Authentication, app shell, and portal routing
 portals/
   admissions/             Application register
   students/               Student query builder, reports, and student records
-  academics/              Terms, subjects, and academic scores
+  academics/              Academic Records, JHS Mocks, grading, terms, and subjects
   finance/                Invoices, payments, and receipts
   tutors/                 Assessment, examination, and mock books
   administrator/          Branding, classes, users, and permissions
@@ -79,7 +79,7 @@ The offline license check detects invalid signatures, a different device fingerp
 
 The app checks `https://nineace.web.app/updates/latest.json` at most once per 24 hours. If a newer version is available, the user is prompted to download its HTTPS installer; installation is never automatic. The SQLite database remains under the user's app-data directory, outside the installation folder.
 
-To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.3`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
+To deploy a release, configure the GitHub repository **variable** `FIREBASE_PROJECT_ID` and **secret** `FIREBASE_SERVICE_ACCOUNT`. The Hosting site ID is `nineace` and the workflow targets that dedicated site. Push a version tag matching `package.json`, for example `v1.0.4`. The workflow tests and signs the Windows installer, publishes a versioned installer and `latest.json` to Firebase Hosting, and deploys only on matching tags. Deploying replaces the contents of the dedicated Hosting site with the update files. Do not tag a release until the Firebase settings and the three Windows signing secrets below are configured.
 
 ## Windows code signing
 

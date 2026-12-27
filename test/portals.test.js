@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const grades = require('../portals/academics/grading');
 
 function loadPortals() {
   const context = vm.createContext({ window: {} });
   const source = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   vm.runInContext(source('portals/shared/ui.js'), context);
+  vm.runInContext(source('portals/academics/grading.js'), context);
   for (const portal of ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']) {
     vm.runInContext(source(`portals/${portal}/renderer.js`), context);
   }
@@ -37,6 +39,10 @@ test('each isolated portal renderer produces its own page and local workflow', (
       classes: ['Basic 1'],
       terms: [],
       subjects: [],
+      recordSheets: [],
+      mockRecords: [],
+      schoolProfile: { schoolName: 'Sample School' },
+      logos: {},
       records: [],
       invoices: [],
       payments: [],
@@ -57,6 +63,76 @@ test('each isolated portal renderer produces its own page and local workflow', (
   for (const [portalName, expectedContent] of Object.entries(examples)) {
     const markup = portals[portalName].render(environment.data, environment);
     assert.match(markup, new RegExp(expectedContent, 'i'), `${portalName} page renders its own content`);
+  }
+});
+
+test('academic grading follows the preschool, Basic, JHS, and aggregate scales', () => {
+  assert.deepEqual(grades.getAcademicGrade(80, 'Nursery 2'), { grade: 'A', label: 'Excellent' });
+  assert.deepEqual(grades.getAcademicGrade(70, 'Basic 3'), { grade: 'P', label: 'Proficient' });
+  assert.deepEqual(grades.getAcademicGrade(55, 'Basic 3'), { grade: 'AP', label: 'Approaching Proficiency' });
+  assert.deepEqual(grades.getAcademicGrade(90, 'JHS 2'), { grade: 1, label: 'Highest Performance' });
+  assert.equal(grades.calculateJhsAggregate([
+    { subjectName: 'English Language', score: 90 },
+    { subjectName: 'Mathematics', score: 80 },
+    { subjectName: 'Science', score: 70 },
+    { subjectName: 'Social Studies', score: 60 },
+    { subjectName: 'French', score: 50 },
+    { subjectName: 'Computing', score: 40 }
+  ]), 23);
+  assert.equal(grades.calculateJhsAggregate([{ subjectName: 'English Language', score: 90 }]), null);
+});
+
+test('Academics keeps the Exams dashboard explicitly marked as coming soon', async () => {
+  const academics = loadPortals().academics;
+  const environment = { data: {
+    classes: ['JHS 1'], students: [], terms: [], subjects: [], records: [],
+    recordSheets: [], mockRecords: [], schoolProfile: {}, logos: {}
+  }, render() {} };
+  await academics.click('academics-view', { dataset: { view: 'exams' } }, environment);
+  assert.match(academics.render(environment.data, environment), /Exams dashboard · Coming soon/);
+});
+
+test('Academic Records and Mocks views render query, analytics, report, and recovery sections', async () => {
+  const academics = loadPortals().academics;
+  const data = {
+    classes: ['JHS 1'], terms: [{ name: 'Term 1', school_year: '2026/2027' }],
+    subjects: [], schoolProfile: { schoolName: 'Sample School', motto: 'Learning' }, logos: {},
+    students: [{ id: 1, student_no: '9AS-2026-00001', first_name: 'Ama', last_name: 'Owusu', class_name: 'JHS 1' }],
+    recordSheets: [{
+      id: 1, student_id: 1, student_no: '9AS-2026-00001', first_name: 'Ama', last_name: 'Owusu',
+      class_name: 'JHS 1', term_name: 'Term 1', school_year: '2026/2027', status: 'published',
+      subjects: [{ subjectName: 'Mathematics', score: 80, maxScore: 100, classScore: 40, examScore: 40 }],
+      totalScore: 80, maximumScore: 100, averageScore: 80, position: 1, totalStudents: 1
+    }],
+    mockRecords: [{
+      id: 1, student_id: 1, student_no: '9AS-2026-00001', first_name: 'Ama', last_name: 'Owusu',
+      class_name: 'JHS 1', academic_year: '2026/2027', term: 'Term 1', mock_number: 1,
+      custom_name: '', subjects: [{ subjectName: 'Mathematics', score: 80 }],
+      total_score: 80, average_score: 80, published: true, position: 1, total_students: 1
+    }]
+  };
+  const environment = { data, render() {} };
+  for (const [view, expected] of [['records', 'Academic records'], ['mocks', 'Mock results'], ['exams', 'Coming soon']]) {
+    await academics.click('academics-view', { dataset: { view } }, environment);
+    assert.match(academics.render(data, environment), new RegExp(expected, 'i'));
+  }
+  await academics.click('academics-view', { dataset: { view: 'records' } }, environment);
+  for (const [action, view, expected] of [
+    ['academic-record-view', 'query', 'Apply filters'],
+    ['academic-record-view', 'analytics', 'Academic analytics'],
+    ['academic-record-view', 'deleted', 'Deleted / restore']
+  ]) {
+    await academics.click(action, { dataset: { view } }, environment);
+    assert.match(academics.render(data, environment), new RegExp(expected, 'i'));
+  }
+  await academics.click('academics-view', { dataset: { view: 'mocks' } }, environment);
+  for (const [view, expected] of [
+    ['sheet', 'Order of Merit'],
+    ['ges', 'GES mock reports'],
+    ['deleted', 'Deleted / restore']
+  ]) {
+    await academics.click('academic-mock-view', { dataset: { view } }, environment);
+    assert.match(academics.render(data, environment), new RegExp(expected, 'i'));
   }
 });
 

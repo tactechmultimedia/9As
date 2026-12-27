@@ -33,6 +33,12 @@ const mutatingChannels = new Set([
   'academics:save-term',
   'academics:save-subject',
   'academics:save-record',
+  'academics:save-record-sheets',
+  'academics:set-record-status',
+  'academics:set-record-deleted',
+  'academics:save-mocks',
+  'academics:set-mock-status',
+  'academics:set-mock-deleted',
   'finance:create-invoice',
   'finance:record-payment',
   'tutors:create-book',
@@ -357,6 +363,88 @@ function registerHandlers() {
   register('academics:save-record', (event, input) => {
     requirePortal(event, 'academics');
     return store.saveAcademicRecord(db, input);
+  });
+  register('academics:save-record-sheets', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.saveAcademicRecordSheets(db, input);
+  });
+  register('academics:set-record-status', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setAcademicRecordStatus(db, input);
+  });
+  register('academics:set-record-deleted', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setAcademicRecordDeleted(db, input);
+  });
+  register('academics:save-mocks', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.saveMockRecords(db, input);
+  });
+  register('academics:set-mock-status', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setMockRecordStatus(db, input);
+  });
+  register('academics:set-mock-deleted', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setMockRecordDeleted(db, input);
+  });
+  register('academics:export', async (event, input = {}) => {
+    requirePortal(event, 'academics');
+    const type = input.type;
+    if (!['records', 'mocks'].includes(type)) throw new Error('Academic export type is invalid.');
+    if (!Array.isArray(input.ids) || input.ids.length > 100000) throw new Error('Academic export selection is invalid.');
+    const ids = new Set(input.ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0));
+    const academics = store.getAcademics(db);
+    const records = (type === 'records' ? academics.recordSheets : academics.mockRecords)
+      .filter((record) => !record.deleted_at && ids.has(Number(record.id)));
+    const rows = type === 'records'
+      ? [
+        ['Student ID', 'Student name', 'Class', 'School year', 'Term', 'Status', 'Position', 'Total score',
+          'Maximum score', 'Percentage', 'Days attended', 'Days in session', 'Promoted to', 'Subject scores', 'Remarks'],
+        ...records.map((record) => [
+          record.student_no,
+          [record.first_name, record.other_names, record.last_name].filter(Boolean).join(' '),
+          record.class_name, record.school_year, record.term_name, record.status, record.position,
+          record.totalScore, record.maximumScore, record.averageScore, record.days_attended,
+          record.days_in_session, record.promoted_to,
+          record.subjects.map((subject) => `${subject.subjectName}: ${subject.score}/${subject.maxScore}`).join('; '),
+          record.remarks
+        ])
+      ]
+      : (() => {
+        const subjects = [...new Set(records.flatMap((record) => record.subjects.map((subject) => subject.subjectName)))]
+          .sort((left, right) => left.localeCompare(right));
+        return [
+          ['Student ID', 'Student name', 'Class', 'School year', 'Term', 'Mock', 'Published', 'Position',
+            'Total score', 'Average score', ...subjects, 'Remarks'],
+          ...records.map((record) => {
+            const subjectMarks = new Map(record.subjects.map((subject) => [subject.subjectName, subject.score]));
+            return [
+              record.student_no,
+              [record.first_name, record.other_names, record.last_name].filter(Boolean).join(' '),
+              record.class_name, record.academic_year, record.term,
+              record.custom_name || `Mock ${record.mock_number}`, record.published ? 'Yes' : 'No',
+              record.position, record.total_score, record.average_score,
+              ...subjects.map((subject) => subjectMarks.get(subject) ?? ''),
+              record.remarks
+            ];
+          })
+        ];
+      })();
+    const csvCell = (value) => {
+      let text = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const content = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: `Export academic ${type}`,
+      defaultPath: `9as-academic-${type}-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.writeFile(result.filePath, `\uFEFF${content}\r\n`, { encoding: 'utf8', mode: 0o600 });
+    return { filePath: result.filePath };
   });
 
   register('finance:get', (event) => {

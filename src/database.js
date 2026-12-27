@@ -165,10 +165,54 @@ function initializeDatabase(db) {
       subject_id INTEGER NOT NULL REFERENCES subjects(id),
       score REAL NOT NULL,
       max_score REAL NOT NULL,
+      class_score REAL,
+      exam_score REAL,
       remarks TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (student_id, term_id, subject_id),
       CHECK (score >= 0 AND max_score > 0 AND score <= max_score)
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_record_sheets (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      term_id INTEGER NOT NULL REFERENCES academic_terms(id),
+      class_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+      days_attended INTEGER NOT NULL DEFAULT 0 CHECK (days_attended >= 0),
+      days_in_session INTEGER NOT NULL DEFAULT 0 CHECK (days_in_session >= 0),
+      promoted_to TEXT NOT NULL DEFAULT '',
+      vacation_date TEXT NOT NULL DEFAULT '',
+      next_term_begins TEXT NOT NULL DEFAULT '',
+      remarks TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_id, term_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS mock_records (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      class_name TEXT NOT NULL,
+      academic_year TEXT NOT NULL,
+      term TEXT NOT NULL,
+      mock_number INTEGER CHECK (mock_number IS NULL OR mock_number BETWEEN 1 AND 20),
+      custom_name TEXT NOT NULL DEFAULT '',
+      mock_key TEXT NOT NULL,
+      subjects_json TEXT NOT NULL DEFAULT '[]',
+      total_score REAL NOT NULL DEFAULT 0,
+      average_score REAL NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      total_students INTEGER NOT NULL DEFAULT 0,
+      published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1)),
+      remarks TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_id, class_name, academic_year, term, mock_key)
     );
 
     CREATE TABLE IF NOT EXISTS fee_invoices (
@@ -223,6 +267,10 @@ function initializeDatabase(db) {
       ON student_saved_queries(visibility, user_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admissions_audit_created ON admissions_audit(created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
+    CREATE INDEX IF NOT EXISTS idx_academic_record_sheets_term
+      ON academic_record_sheets(term_id, class_name, status, deleted_at);
+    CREATE INDEX IF NOT EXISTS idx_mock_records_group
+      ON mock_records(class_name, academic_year, term, mock_key, deleted_at);
     CREATE INDEX IF NOT EXISTS idx_fee_invoices_student ON fee_invoices(student_id);
     CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
     CREATE INDEX IF NOT EXISTS idx_tutor_books_status ON tutor_books(status, book_type);
@@ -262,6 +310,8 @@ function initializeDatabase(db) {
     ['completed_at', 'TEXT']
   ]) addColumn('students', name, definition);
   addColumn('payments', 'receipt_no', 'TEXT');
+  addColumn('academic_records', 'class_score', 'REAL');
+  addColumn('academic_records', 'exam_score', 'REAL');
   addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'assigned_classes', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('users', 'assigned_subjects', "TEXT NOT NULL DEFAULT '[]'");
@@ -273,6 +323,13 @@ function initializeDatabase(db) {
   ];
   const insertClass = db.prepare('INSERT OR IGNORE INTO school_classes (name) VALUES (?)');
   db.transaction(() => defaultClasses.forEach((name) => insertClass.run(name)))();
+
+  db.prepare(`
+    INSERT OR IGNORE INTO academic_record_sheets (student_id, term_id, class_name)
+    SELECT DISTINCT r.student_id, r.term_id, s.class_name
+    FROM academic_records r
+    JOIN students s ON s.id = r.student_id
+  `).run();
 
   return db;
 }

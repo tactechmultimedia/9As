@@ -1041,10 +1041,83 @@ function saveSchoolClass(db, input = {}) {
 }
 
 function getAcademics(db) {
+  const recordSheets = db.prepare(`
+    SELECT sh.*, s.student_no, s.first_name, s.other_names, s.last_name, s.gender, s.photo_data,
+      s.photo_mime_type, t.name AS term_name, t.school_year
+    FROM academic_record_sheets sh
+    JOIN students s ON s.id = sh.student_id
+    JOIN academic_terms t ON t.id = sh.term_id
+    ORDER BY t.school_year DESC, t.id DESC, sh.class_name COLLATE NOCASE,
+      s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE
+  `).all();
+  const sheetSubjects = db.prepare(`
+    SELECT r.*, sub.name AS subject_name, sub.code AS subject_code
+    FROM academic_records r
+    JOIN subjects sub ON sub.id = r.subject_id
+    ORDER BY sub.name COLLATE NOCASE
+  `).all();
+  const subjectsBySheet = new Map();
+  const sheetByStudentAndTerm = new Map(recordSheets.map((sheet) => [
+    `${sheet.student_id}:${sheet.term_id}`, sheet
+  ]));
+  for (const subject of sheetSubjects) {
+    const sheet = sheetByStudentAndTerm.get(`${subject.student_id}:${subject.term_id}`);
+    if (!sheet) continue;
+    if (!subjectsBySheet.has(sheet.id)) subjectsBySheet.set(sheet.id, []);
+    subjectsBySheet.get(sheet.id).push({
+      id: subject.id,
+      subjectId: subject.subject_id,
+      subjectName: subject.subject_name,
+      subjectCode: subject.subject_code,
+      classScore: subject.class_score,
+      examScore: subject.exam_score,
+      score: subject.score,
+      maxScore: subject.max_score,
+      legacy: subject.class_score === null && subject.exam_score === null,
+      remarks: subject.remarks
+    });
+  }
+  for (const sheet of recordSheets) {
+    sheet.subjects = subjectsBySheet.get(sheet.id) || [];
+    sheet.totalScore = sheet.subjects.reduce((sum, subject) => sum + Number(subject.score), 0);
+    sheet.maximumScore = sheet.subjects.reduce((sum, subject) => sum + Number(subject.maxScore), 0);
+    sheet.averageScore = sheet.maximumScore
+      ? Math.round((sheet.totalScore / sheet.maximumScore) * 10000) / 100
+      : 0;
+    sheet.photo = imageDataUrl(sheet);
+    delete sheet.photo_data;
+    delete sheet.photo_mime_type;
+  }
+  rankAcademicSheets(recordSheets);
+
+  const mockRecords = db.prepare(`
+    SELECT m.*, s.student_no, s.first_name, s.other_names, s.last_name, s.gender, s.photo_data,
+      s.photo_mime_type
+    FROM mock_records m
+    JOIN students s ON s.id = m.student_id
+    ORDER BY m.academic_year DESC, m.term COLLATE NOCASE, m.class_name COLLATE NOCASE,
+      m.mock_key COLLATE NOCASE, s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE
+  `).all().map((record) => ({
+    ...record,
+    subjects: JSON.parse(record.subjects_json),
+    published: Boolean(record.published),
+    photo: imageDataUrl(record)
+  }));
+  for (const record of mockRecords) {
+    delete record.photo_data;
+    delete record.photo_mime_type;
+  }
+  rankMockRecords(mockRecords);
+
   return {
-    students: listStudents(db).filter((student) => student.status === 'Active'),
+    students: listStudents(db).filter((student) => !student.deleted_at),
+    classes: listSchoolClasses(db),
     terms: db.prepare('SELECT * FROM academic_terms ORDER BY school_year DESC, id DESC').all(),
     subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all(),
+    recordSheets,
+    mockRecords,
+    schoolProfile: getSchoolProfile(db),
+    logos: getSchoolBranding(db).logos,
     records: db.prepare(`
       SELECT r.*, s.student_no, s.first_name, s.last_name, t.name AS term_name,
         t.school_year, sub.name AS subject_name, sub.code AS subject_code
@@ -1055,6 +1128,46 @@ function getAcademics(db) {
       ORDER BY t.school_year DESC, t.id DESC, s.last_name COLLATE NOCASE, sub.name COLLATE NOCASE
     `).all()
   };
+}
+
+function rankAcademicSheets(records) {
+  const groups = new Map();
+  for (const record of records) {
+    if (record.deleted_at) continue;
+    const key = `${record.class_name}:${record.term_id}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(record);
+  }
+  for (const group of groups.values()) {
+    group.sort((left, right) => right.totalScore - left.totalScore
+      || left.last_name.localeCompare(right.last_name)
+      || left.first_name.localeCompare(right.first_name));
+    group.forEach((record, index) => {
+      record.position = index > 0 && record.totalScore === group[index - 1].totalScore
+        ? group[index - 1].position : index + 1;
+      record.totalStudents = group.length;
+    });
+  }
+}
+
+function rankMockRecords(records) {
+  const groups = new Map();
+  for (const record of records) {
+    if (record.deleted_at) continue;
+    const key = `${record.class_name}:${record.academic_year}:${record.term}:${record.mock_key}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(record);
+  }
+  for (const group of groups.values()) {
+    group.sort((left, right) => right.total_score - left.total_score
+      || left.last_name.localeCompare(right.last_name)
+      || left.first_name.localeCompare(right.first_name));
+    group.forEach((record, index) => {
+      record.position = index > 0 && record.total_score === group[index - 1].total_score
+        ? group[index - 1].position : index + 1;
+      record.total_students = group.length;
+    });
+  }
 }
 
 function saveTerm(db, input = {}) {
@@ -1117,6 +1230,330 @@ function saveAcademicRecord(db, input = {}) {
     RETURNING id
   `).get(studentId, termId, subjectId, score, maxScore, remarks).id);
   return db.prepare('SELECT * FROM academic_records WHERE id = ?').get(id);
+}
+
+function ensureAcademicTerm(db, name, schoolYear) {
+  let term = db.prepare('SELECT id FROM academic_terms WHERE name = ? COLLATE NOCASE AND school_year = ?')
+    .get(name, schoolYear);
+  if (!term) {
+    const result = db.prepare('INSERT INTO academic_terms (name, school_year) VALUES (?, ?)')
+      .run(name, schoolYear);
+    term = { id: Number(result.lastInsertRowid) };
+  }
+  return term.id;
+}
+
+function ensureAcademicSubject(db, name, className) {
+  let subject = db.prepare(`
+    SELECT id FROM subjects
+    WHERE name = ? COLLATE NOCASE AND (class_level = ? OR class_level = '')
+    ORDER BY CASE WHEN class_level = ? THEN 0 ELSE 1 END LIMIT 1
+  `).get(name, className, className);
+  if (subject) return subject.id;
+
+  const base = `${name}-${className}`.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 27);
+  let code = base || 'SUBJECT';
+  let suffix = 1;
+  while (db.prepare('SELECT 1 FROM subjects WHERE code = ? COLLATE NOCASE').get(code)) {
+    const postfix = `-${suffix++}`;
+    code = `${base.slice(0, 30 - postfix.length)}${postfix}`;
+  }
+  const result = db.prepare('INSERT INTO subjects (name, code, class_level) VALUES (?, ?, ?)')
+    .run(name, code, className);
+  return Number(result.lastInsertRowid);
+}
+
+function saveAcademicRecordSheets(db, input = {}) {
+  const className = requiredText(input.className, 'Class', 80);
+  const schoolYear = requiredText(input.schoolYear, 'School year', 20);
+  const termName = requiredText(input.term, 'Term', 80);
+  const status = input.status === 'published' ? 'published' : input.status === 'draft' || !input.status
+    ? 'draft' : fail('Academic record status is invalid.');
+  const daysInSession = input.daysInSession === '' || input.daysInSession == null ? 0 : Number(input.daysInSession);
+  if (!Number.isInteger(daysInSession) || daysInSession < 0 || daysInSession > 366) {
+    fail('Days in session must be a whole number between zero and 366.');
+  }
+  if (!Array.isArray(input.students) || !input.students.length || input.students.length > 500) {
+    fail('Select at least one student; an entry cannot exceed 500 students.');
+  }
+  const studentIds = input.students.map((entry) => positiveId(entry.studentId, 'Student'));
+  if (new Set(studentIds).size !== studentIds.length) fail('A student is listed more than once.');
+  const vacationDate = dateValue(input.vacationDate, 'Vacation date');
+  const nextTermBegins = dateValue(input.nextTermBegins, 'Next term date');
+
+  const save = db.transaction(() => {
+    const termId = ensureAcademicTerm(db, termName, schoolYear);
+    const activeClass = db.prepare("SELECT 1 FROM students WHERE class_name = ? COLLATE NOCASE LIMIT 1").get(className);
+    if (!listSchoolClasses(db).some((item) => item.toLowerCase() === className.toLowerCase()) && !activeClass) {
+      fail('Select a class configured in the school setup.');
+    }
+    const editingSheet = input.id ? db.prepare('SELECT * FROM academic_record_sheets WHERE id = ?')
+      .get(positiveId(input.id, 'Academic record')) : null;
+    if (input.id && !editingSheet) fail('Academic record was not found.');
+    if (editingSheet && (input.students.length !== 1
+      || Number(input.students[0].studentId) !== editingSheet.student_id)) {
+      fail('An existing academic report can only be edited for its original student.');
+    }
+
+    for (const entry of input.students) {
+      const studentId = positiveId(entry.studentId, 'Student');
+      const daysAttended = entry.daysAttended === '' || entry.daysAttended == null ? 0 : Number(entry.daysAttended);
+      if (!Number.isInteger(daysAttended) || daysAttended < 0 || daysAttended > daysInSession) {
+        fail('Days attended must be a whole number between zero and days in session.');
+      }
+      const promotedTo = optionalText(entry.promotedTo, 'Promoted to', 80);
+      const remarks = optionalText(entry.remarks, 'Remarks', 1000);
+      const student = db.prepare('SELECT id, class_name, status FROM students WHERE id = ? AND deleted_at IS NULL').get(studentId);
+      if (!student) fail('One or more selected students are no longer available.');
+      if (!editingSheet && student.status !== 'Active') {
+        fail('Only active students may be added to new academic reports.');
+      }
+      if (!editingSheet && student.class_name.toLowerCase() !== className.toLowerCase()) {
+        fail('Each selected student must belong to the chosen class.');
+      }
+      const currentSheet = db.prepare(`
+        SELECT id FROM academic_record_sheets WHERE student_id = ? AND term_id = ?
+      `).get(studentId, termId);
+      if (currentSheet && (!editingSheet || currentSheet.id !== editingSheet.id) && !input.overwriteExisting) {
+        fail('An academic report already exists for a selected student and term. Confirm overwrite or edit the existing report.');
+      }
+      let result;
+      if (editingSheet) {
+        const conflictingSheet = db.prepare(`
+          SELECT id FROM academic_record_sheets WHERE student_id = ? AND term_id = ? AND id != ?
+        `).get(studentId, termId, editingSheet.id);
+        if (conflictingSheet) fail('This student already has an academic report for the selected term.');
+        if (editingSheet.term_id !== termId) {
+          db.prepare('UPDATE academic_records SET term_id = ? WHERE student_id = ? AND term_id = ?')
+            .run(termId, studentId, editingSheet.term_id);
+        }
+        db.prepare(`
+          UPDATE academic_record_sheets SET
+            term_id = ?, class_name = ?, status = ?, days_attended = ?, days_in_session = ?,
+            promoted_to = ?, vacation_date = ?, next_term_begins = ?, remarks = ?,
+            deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(termId, className, status, daysAttended, daysInSession, promotedTo,
+          vacationDate, nextTermBegins, remarks, editingSheet.id);
+        result = { id: editingSheet.id };
+      } else {
+        result = db.prepare(`
+          INSERT INTO academic_record_sheets
+            (student_id, term_id, class_name, status, days_attended, days_in_session,
+             promoted_to, vacation_date, next_term_begins, remarks, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT (student_id, term_id) DO UPDATE SET
+            class_name = excluded.class_name, status = excluded.status,
+            days_attended = excluded.days_attended, days_in_session = excluded.days_in_session,
+            promoted_to = excluded.promoted_to, vacation_date = excluded.vacation_date,
+            next_term_begins = excluded.next_term_begins, remarks = excluded.remarks,
+            deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+          RETURNING id
+        `).get(studentId, termId, className, status, daysAttended, daysInSession,
+          promotedTo, vacationDate, nextTermBegins, remarks);
+      }
+      const sheetId = Number(result.id);
+
+      if (!Array.isArray(entry.subjects) || !entry.subjects.length || entry.subjects.length > 100) {
+        fail('Each academic report must include at least one subject and no more than 100 subjects.');
+      }
+      const keptSubjectIds = [];
+      const seenSubjectNames = new Set();
+      for (const item of entry.subjects) {
+        const subjectName = requiredText(item.subjectName, 'Subject name', 100);
+        const subjectKey = subjectName.toLocaleLowerCase();
+        if (seenSubjectNames.has(subjectKey)) fail('An academic subject is listed more than once.');
+        seenSubjectNames.add(subjectKey);
+        const subjectId = ensureAcademicSubject(db, subjectName, className);
+        keptSubjectIds.push(subjectId);
+        let score;
+        let maxScore;
+        let classScore = null;
+        let examScore = null;
+        if (item.legacy === true) {
+          score = Number(item.score);
+          maxScore = Number(item.maxScore);
+          if (!Number.isFinite(score) || !Number.isFinite(maxScore)
+            || maxScore <= 0 || score < 0 || score > maxScore) {
+            fail(`Enter a score between zero and the maximum for ${subjectName}.`);
+          }
+        } else {
+          classScore = item.classScore === '' || item.classScore == null ? 0 : Number(item.classScore);
+          examScore = item.examScore === '' || item.examScore == null ? 0 : Number(item.examScore);
+          if (!Number.isFinite(classScore) || !Number.isFinite(examScore)
+            || classScore < 0 || classScore > 50 || examScore < 0 || examScore > 50) {
+            fail(`${subjectName}: class and exam scores must each be between 0 and 50.`);
+          }
+          score = classScore + examScore;
+          maxScore = 100;
+        }
+        db.prepare(`
+          INSERT INTO academic_records
+            (student_id, term_id, subject_id, score, max_score, class_score, exam_score, remarks, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, '', CURRENT_TIMESTAMP)
+          ON CONFLICT (student_id, term_id, subject_id) DO UPDATE SET
+            score = excluded.score, max_score = excluded.max_score,
+            class_score = excluded.class_score, exam_score = excluded.exam_score,
+            updated_at = CURRENT_TIMESTAMP
+        `).run(studentId, termId, subjectId, score, maxScore, classScore, examScore);
+      }
+
+      if (keptSubjectIds.length) {
+        const placeholders = keptSubjectIds.map(() => '?').join(', ');
+        db.prepare(`
+          DELETE FROM academic_records
+          WHERE student_id = ? AND term_id = ? AND subject_id NOT IN (${placeholders})
+        `).run(studentId, termId, ...keptSubjectIds);
+      } else {
+        db.prepare('DELETE FROM academic_records WHERE student_id = ? AND term_id = ?').run(studentId, termId);
+      }
+    }
+    return { termId, saved: studentIds.length };
+  });
+  return save();
+}
+
+function setAcademicRecordStatus(db, input = {}) {
+  const id = positiveId(input.id, 'Academic record');
+  const status = input.status;
+  if (!['draft', 'published'].includes(status)) fail('Academic record status is invalid.');
+  const result = db.prepare(`
+    UPDATE academic_record_sheets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(status, id);
+  if (result.changes === 0) fail('Academic record was not found.');
+  return { id, status };
+}
+
+function setAcademicRecordDeleted(db, input = {}) {
+  const id = positiveId(input.id, 'Academic record');
+  const deleted = Boolean(input.deleted);
+  const result = db.prepare(`
+    UPDATE academic_record_sheets SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(deleted ? new Date().toISOString() : null, id);
+  if (result.changes === 0) fail('Academic record was not found.');
+  return { id, deleted };
+}
+
+function saveMockRecords(db, input = {}) {
+  const className = requiredText(input.className, 'Class', 80);
+  if (!/^(jhs\s*[1-3]|b[7-9]|basic\s*[7-9])$/i.test(className)) {
+    fail('Mock results are only available for JHS classes.');
+  }
+  const academicYear = requiredText(input.academicYear, 'School year', 20);
+  const term = requiredText(input.term, 'Term', 80);
+  const mockNumber = input.mockNumber === '' || input.mockNumber == null ? null : Number(input.mockNumber);
+  const customName = optionalText(input.customName, 'Custom mock name', 80);
+  if (mockNumber !== null && (!Number.isInteger(mockNumber) || mockNumber < 1 || mockNumber > 20)) {
+    fail('Mock number must be between 1 and 20.');
+  }
+  if (mockNumber === null && !customName) fail('Choose a mock number or enter a custom mock name.');
+  if (!Array.isArray(input.students) || !input.students.length || input.students.length > 500) {
+    fail('Select at least one student; a mock cannot exceed 500 students.');
+  }
+  const mockKey = mockNumber === null ? `custom:${customName.toLocaleLowerCase()}` : `number:${mockNumber}`;
+  const published = input.published === true || input.published === 'true' || input.published === 'on' ? 1 : 0;
+  const remarks = optionalText(input.remarks, 'Remarks', 1000);
+  const studentIds = input.students.map((entry) => positiveId(entry.studentId, 'Student'));
+  if (new Set(studentIds).size !== studentIds.length) fail('A student is listed more than once.');
+
+  const save = db.transaction(() => {
+    const editingMock = input.id ? db.prepare('SELECT * FROM mock_records WHERE id = ?')
+      .get(positiveId(input.id, 'Mock record')) : null;
+    if (input.id && !editingMock) fail('Mock record was not found.');
+    if (editingMock && input.students.length !== 1) {
+      fail('An existing mock result can only be edited for its original student.');
+    }
+    for (const entry of input.students) {
+      const studentId = positiveId(entry.studentId, 'Student');
+      if (editingMock && studentId !== editingMock.student_id) {
+        fail('An existing mock result can only be edited for its original student.');
+      }
+      const student = db.prepare('SELECT class_name, status FROM students WHERE id = ? AND deleted_at IS NULL').get(studentId);
+      if (!student) {
+        fail('One or more selected students are no longer available.');
+      }
+      if (!editingMock && student.status !== 'Active') {
+        fail('Only active students may be added to new mock results.');
+      }
+      if (!editingMock && student.class_name.toLowerCase() !== className.toLowerCase()) {
+        fail('Each selected student must belong to the chosen JHS class.');
+      }
+      if (!Array.isArray(entry.subjects) || !entry.subjects.length || entry.subjects.length > 100) {
+        fail('Each mock result must include at least one subject.');
+      }
+      const names = new Set();
+      const subjects = entry.subjects.map((item) => {
+        const subjectName = requiredText(item.subjectName, 'Subject name', 100);
+        if (names.has(subjectName.toLocaleLowerCase())) fail('A mock subject is listed more than once.');
+        names.add(subjectName.toLocaleLowerCase());
+        const score = item.score === '' || item.score == null ? null : Number(item.score);
+        if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) {
+          fail(`${subjectName}: a mock mark must be between 0 and 100.`);
+        }
+        return { subjectName, score };
+      });
+      if (!subjects.some((subject) => subject.score !== null)) fail('Enter at least one subject mark per student.');
+      const totalScore = subjects.reduce((sum, subject) => sum + (subject.score ?? 0), 0);
+      const averageScore = subjects.length ? Math.round((totalScore / subjects.length) * 100) / 100 : 0;
+      const studentRemarks = optionalText(entry.remarks, 'Remarks', 1000);
+      const conflictingMock = db.prepare(`
+        SELECT id FROM mock_records
+        WHERE student_id = ? AND class_name = ? AND academic_year = ? AND term = ? AND mock_key = ?
+      `).get(studentId, className, academicYear, term, mockKey);
+      if (conflictingMock && (!editingMock || conflictingMock.id !== editingMock.id) && !input.overwriteExisting) {
+        fail('A mock result already exists for a selected student and mock. Confirm overwrite or edit the existing result.');
+      }
+      if (editingMock) {
+        const conflictingEdit = db.prepare(`
+          SELECT id FROM mock_records
+          WHERE student_id = ? AND class_name = ? AND academic_year = ? AND term = ? AND mock_key = ? AND id != ?
+        `).get(studentId, className, academicYear, term, mockKey, editingMock.id);
+        if (conflictingEdit) fail('This student already has a result for the selected mock.');
+        db.prepare(`
+          UPDATE mock_records SET class_name = ?, academic_year = ?, term = ?, mock_number = ?,
+            custom_name = ?, mock_key = ?, subjects_json = ?, total_score = ?, average_score = ?,
+            published = ?, remarks = ?, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(className, academicYear, term, mockNumber, customName, mockKey,
+          JSON.stringify(subjects), totalScore, averageScore, published, studentRemarks || remarks, editingMock.id);
+      } else {
+        db.prepare(`
+          INSERT INTO mock_records
+            (student_id, class_name, academic_year, term, mock_number, custom_name, mock_key,
+             subjects_json, total_score, average_score, published, remarks, deleted_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, CURRENT_TIMESTAMP)
+          ON CONFLICT (student_id, class_name, academic_year, term, mock_key) DO UPDATE SET
+            mock_number = excluded.mock_number, custom_name = excluded.custom_name,
+            subjects_json = excluded.subjects_json, total_score = excluded.total_score,
+            average_score = excluded.average_score, published = excluded.published,
+            remarks = excluded.remarks, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+        `).run(studentId, className, academicYear, term, mockNumber, customName, mockKey,
+          JSON.stringify(subjects), totalScore, averageScore, published, studentRemarks || remarks);
+      }
+    }
+    return { saved: studentIds.length, mockKey };
+  });
+  return save();
+}
+
+function setMockRecordStatus(db, input = {}) {
+  const id = positiveId(input.id, 'Mock record');
+  const published = input.published === true || input.published === 'true';
+  const result = db.prepare(`
+    UPDATE mock_records SET published = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(Number(published), id);
+  if (result.changes === 0) fail('Mock record was not found.');
+  return { id, published };
+}
+
+function setMockRecordDeleted(db, input = {}) {
+  const id = positiveId(input.id, 'Mock record');
+  const deleted = Boolean(input.deleted);
+  const result = db.prepare(`
+    UPDATE mock_records SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(deleted ? new Date().toISOString() : null, id);
+  if (result.changes === 0) fail('Mock record was not found.');
+  return { id, deleted };
 }
 
 function getTutorPortal(db, actor) {
@@ -1491,6 +1928,12 @@ module.exports = {
   getAdministratorData,
   getBootstrapStatus,
   getDashboard,
+  saveAcademicRecordSheets,
+  setAcademicRecordStatus,
+  setAcademicRecordDeleted,
+  saveMockRecords,
+  setMockRecordStatus,
+  setMockRecordDeleted,
   getAdmissionReport,
   getFinance,
   getSchoolBranding,

@@ -46,7 +46,14 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
     get: invoke('academics:get'),
     saveTerm: invoke('academics:save-term'),
     saveSubject: invoke('academics:save-subject'),
-    saveRecord: invoke('academics:save-record')
+    saveRecord: invoke('academics:save-record'),
+    saveRecordSheets: invoke('academics:save-record-sheets'),
+    setRecordStatus: invoke('academics:set-record-status'),
+    setRecordDeleted: invoke('academics:set-record-deleted'),
+    saveMocks: invoke('academics:save-mocks'),
+    setMockStatus: invoke('academics:set-mock-status'),
+    setMockDeleted: invoke('academics:set-mock-deleted'),
+    export: invoke('academics:export')
   }),
   finance: Object.freeze({
     get: invoke('finance:get'),

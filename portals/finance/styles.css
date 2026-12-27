@@ -40,13 +40,17 @@
 @media print {
   body * { visibility: hidden !important; }
   #receipt-print, #receipt-print *, #bill-print, #bill-print *,
-  #student-query-print, #student-query-print *, #student-statistics-print, #student-statistics-print * {
+  #student-query-print, #student-query-print *, #student-statistics-print, #student-statistics-print *,
+  #academic-record-print, #academic-record-print *, #mock-record-print, #mock-record-print *,
+  #mock-results-print, #mock-results-print * {
     visibility: visible !important;
   }
-  #receipt-print, #bill-print, #student-query-print, #student-statistics-print {
+  #receipt-print, #bill-print, #student-query-print, #student-statistics-print,
+  #academic-record-print, #mock-record-print, #mock-results-print {
     position: absolute; inset: 0; max-width: none; border: 0;
   }
   .modal-backdrop { position: static; display: block; padding: 0; background: none; }
   .modal-card, .modal-content { max-height: none; overflow: visible; border: 0; box-shadow: none; }
   .modal-head, .form-actions { display: none !important; }
+  .academic-report-actions { display: none !important; }
 }

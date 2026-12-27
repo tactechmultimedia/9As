@@ -393,6 +393,112 @@ test('academic scores are bounded and user access cannot exceed the assigning ad
   db.close();
 });
 
+test('academic report sheets preserve legacy scores and validate class/exam marks transactionally', () => {
+  const { db } = createStore();
+  const first = store.saveStudent(db, { firstName: 'Ama', lastName: 'Owusu', className: 'Basic 6' });
+  const second = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 6' });
+  const term = store.saveTerm(db, { name: 'Term 1', schoolYear: '2026/2027' });
+  const subject = store.saveSubject(db, { name: 'Mathematics', code: 'MATH' });
+
+  store.saveAcademicRecord(db, {
+    studentId: first.id, termId: term.id, subjectId: subject.id, score: 72, maxScore: 100
+  });
+  initializeDatabase(db);
+  let academics = store.getAcademics(db);
+  assert.equal(academics.recordSheets.length, 1);
+  assert.equal(academics.recordSheets[0].subjects[0].legacy, true);
+  assert.equal(academics.recordSheets[0].subjects[0].score, 72);
+  assert.throws(() => store.saveAcademicRecordSheets(db, {
+    className: 'JHS 1', schoolYear: '2026/2027', term: 'Term 2',
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'Mathematics', classScore: 20, examScore: 20 }] }]
+  }), /belong to the chosen class/);
+
+  const saved = store.saveAcademicRecordSheets(db, {
+    className: 'Basic 6',
+    schoolYear: '2026/2027',
+    term: 'Term 2',
+    status: 'published',
+    daysInSession: 180,
+    vacationDate: '2027-04-01',
+    nextTermBegins: '2027-05-01',
+    students: [
+      { studentId: first.id, daysAttended: 175, promotedTo: 'JHS 1', subjects: [
+        { subjectName: 'English Language', classScore: 40, examScore: 45 },
+        { subjectName: 'Mathematics', classScore: 42, examScore: 44 }
+      ] },
+      { studentId: second.id, daysAttended: 170, subjects: [
+        { subjectName: 'English Language', classScore: 30, examScore: 35 },
+        { subjectName: 'Mathematics', classScore: 32, examScore: 34 }
+      ] }
+    ]
+  });
+  academics = store.getAcademics(db);
+  const termTwo = academics.recordSheets.filter((record) => record.term_name === 'Term 2');
+  assert.equal(saved.saved, 2);
+  assert.equal(termTwo.find((record) => record.student_id === first.id).position, 1);
+  assert.equal(termTwo.find((record) => record.student_id === first.id).averageScore, 85.5);
+  assert.equal(termTwo.find((record) => record.student_id === first.id).status, 'published');
+  assert.equal(termTwo.find((record) => record.student_id === first.id).subjects[0].classScore, 40);
+  assert.throws(() => store.saveAcademicRecordSheets(db, {
+    className: 'Basic 6', schoolYear: '2026/2027', term: 'Term 2',
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'Mathematics', classScore: 20, examScore: 20 }] }]
+  }), /already exists/);
+
+  assert.throws(() => store.saveAcademicRecordSheets(db, {
+    className: 'Basic 6', schoolYear: '2026/2027', term: 'Term 3', daysInSession: 180,
+    students: [
+      { studentId: first.id, subjects: [{ subjectName: 'Mathematics', classScore: 51, examScore: 20 }] },
+      { studentId: second.id, subjects: [{ subjectName: 'Mathematics', classScore: 20, examScore: 20 }] }
+    ]
+  }), /between 0 and 50/);
+  assert.equal(store.getAcademics(db).recordSheets.length, 3);
+
+  const firstTermRecord = store.getAcademics(db).recordSheets.find((record) => record.term_name === 'Term 1');
+  store.setAcademicRecordDeleted(db, { id: firstTermRecord.id, deleted: true });
+  assert.ok(store.getAcademics(db).recordSheets.find((record) => record.id === firstTermRecord.id).deleted_at);
+  store.setAcademicRecordDeleted(db, { id: firstTermRecord.id, deleted: false });
+  db.close();
+});
+
+test('JHS mock results validate marks, calculate rankings, and support soft-delete recovery', () => {
+  const { db } = createStore();
+  const first = store.saveStudent(db, { firstName: 'Ama', lastName: 'Owusu', className: 'JHS 1' });
+  const second = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'JHS 1' });
+  const subjects = [
+    ['English Language', 90], ['Mathematics', 85], ['Science', 80],
+    ['Social Studies', 75], ['Career Technology', 70], ['French', 65]
+  ];
+  store.saveMockRecords(db, {
+    className: 'JHS 1', academicYear: '2026/2027', term: 'Term 1', mockNumber: 1,
+    published: true,
+    students: [
+      { studentId: first.id, subjects: subjects.map(([subjectName, score]) => ({ subjectName, score })) },
+      { studentId: second.id, subjects: subjects.map(([subjectName, score]) => ({ subjectName, score: score - 10 })) }
+    ]
+  });
+  let mocks = store.getAcademics(db).mockRecords;
+  assert.equal(mocks.length, 2);
+  assert.equal(mocks.find((record) => record.student_id === first.id).position, 1);
+  assert.equal(mocks.find((record) => record.student_id === first.id).average_score, 77.5);
+  assert.equal(mocks.find((record) => record.student_id === first.id).published, true);
+
+  assert.throws(() => store.saveMockRecords(db, {
+    className: 'JHS 1', academicYear: '2026/2027', term: 'Term 1', mockNumber: 1,
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'Mathematics', score: 80 }] }]
+  }), /already exists/);
+  assert.throws(() => store.saveMockRecords(db, {
+    className: 'JHS 1', academicYear: '2026/2027', term: 'Term 1', mockNumber: 2,
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'Mathematics', score: 101 }] }]
+  }), /between 0 and 100/);
+  const firstMock = mocks.find((record) => record.student_id === first.id);
+  store.setMockRecordDeleted(db, { id: firstMock.id, deleted: true });
+  mocks = store.getAcademics(db).mockRecords;
+  assert.ok(mocks.find((record) => record.id === firstMock.id).deleted_at);
+  store.setMockRecordDeleted(db, { id: firstMock.id, deleted: false });
+  assert.equal(store.getAcademics(db).mockRecords.find((record) => record.id === firstMock.id).deleted_at, null);
+  db.close();
+});
+
 test('tutor books validate mark components, assigned class and subject, and preserve archived marks', () => {
   const { db, admin } = createStore();
   const student = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 3' });

@@ -1,82 +1,588 @@
 (function () {
   const ui = window.NineAsUI;
+  const grades = window.NineAsGrades;
+  let activeView = 'dashboard';
+  let recordView = 'all';
+  let mockView = 'results';
+  let recordFilters = { className: '', schoolYear: '', term: '', status: '', searchTerm: '' };
+  let mockFilters = { className: '', academicYear: '', term: '', mock: '', published: '', searchTerm: '' };
 
-  function render(data) {
+  const defaultSubjects = {
+    preschool: ['Language and Literacy', 'Numeracy', 'Environmental Studies', 'Creative Arts', 'Religious and Moral Education', 'Physical Education'],
+    basic: ['English Language', 'Mathematics', 'Science', 'Our World Our People', 'Computing', 'Religious and Moral Education', 'Ghanaian Language', 'Creative Arts', 'Physical Education'],
+    jhs: ['English Language', 'Mathematics', 'Science', 'Social Studies', 'Computing', 'Religious and Moral Education', 'Ghanaian Language', 'Career Technology', 'French']
+  };
+  const defaultTerms = ['Term 1', 'Term 2', 'Term 3'];
+
+  function fullName(record) {
+    return [record.first_name, record.other_names, record.last_name].filter(Boolean).join(' ');
+  }
+
+  function currentAcademicYear() {
+    const now = new Date();
+    const year = now.getMonth() < 8 ? now.getFullYear() - 1 : now.getFullYear();
+    return `${year}/${year + 1}`;
+  }
+
+  function academicYears(data) {
+    return [...new Set([
+      currentAcademicYear(),
+      ...data.terms.map((term) => term.school_year),
+      ...data.recordSheets.map((record) => record.school_year),
+      ...data.mockRecords.map((record) => record.academic_year)
+    ].filter(Boolean))].sort((a, b) => b.localeCompare(a));
+  }
+
+  function termNames(data) {
+    return [...new Set([...defaultTerms, ...data.terms.map((term) => term.name)].filter(Boolean))];
+  }
+
+  function schoolClasses(data) {
+    return [...new Set([...(data.classes || []), ...data.students.map((student) => student.class_name)].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  function isJhs(className) {
+    return /^(jhs\s*[1-3]|b[7-9]|basic\s*[7-9])$/i.test(String(className || '').trim());
+  }
+
+  function subjectsForClass(data, className) {
+    const configured = data.subjects.filter((subject) => !subject.class_level
+      || subject.class_level.toLowerCase() === className.toLowerCase());
+    const names = configured.map((subject) => subject.name);
+    const system = grades.getAcademicGradeSystem(className);
+    const source = names.length ? names : defaultSubjects[system];
+    return [...new Set(source)].sort((a, b) => a.localeCompare(b));
+  }
+
+  function choices(values, emptyLabel = '') {
+    return [
+      ...(emptyLabel ? [{ value: '', label: emptyLabel }] : []),
+      ...values.map((value) => typeof value === 'string' ? { value, label: value } : value)
+    ];
+  }
+
+  function filterForm(type, data) {
+    const isRecords = type === 'record';
+    const filters = isRecords ? recordFilters : mockFilters;
+    const classes = schoolClasses(data);
+    const years = academicYears(data);
+    const terms = termNames(data);
+    const classValues = isRecords ? classes : classes.filter(isJhs);
+    const yearKey = isRecords ? 'schoolYear' : 'academicYear';
+    return `<form class="academic-filter-grid" data-form="${isRecords ? 'record-filter' : 'mock-filter'}">
+      ${ui.selectField('Class', 'className', choices(classValues, 'All classes'), filters.className, false)}
+      ${ui.selectField('School year', yearKey, choices(years, 'All years'), filters[yearKey], false)}
+      ${ui.selectField('Term', 'term', choices(terms, 'All terms'), filters.term, false)}
+      ${isRecords
+        ? ui.selectField('Status', 'status', choices(['draft', 'published'], 'All statuses'), filters.status, false)
+        : ui.selectField('Mock', 'mock', choices([...new Set(data.mockRecords.map((record) => record.custom_name || `Mock ${record.mock_number}`))], 'All mocks'), filters.mock, false)}
+      ${isRecords ? '' : ui.selectField('Publishing', 'published', choices([{ value: '1', label: 'Published' }, { value: '0', label: 'Draft' }], 'All statuses'), filters.published, false)}
+      ${ui.textField('Search', 'searchTerm', filters.searchTerm, { placeholder: 'Student name or ID' })}
+      <div class="academic-filter-actions"><button class="button small" type="submit">Apply filters</button>
+        <button class="button secondary small" type="button" data-action="${isRecords ? 'reset-record-filters' : 'reset-mock-filters'}">Clear</button></div>
+    </form>`;
+  }
+
+  function recordMatches(record, includeDeleted = false) {
+    if (Boolean(record.deleted_at) !== includeDeleted) return false;
+    if (recordFilters.className && record.class_name !== recordFilters.className) return false;
+    if (recordFilters.schoolYear && record.school_year !== recordFilters.schoolYear) return false;
+    if (recordFilters.term && record.term_name !== recordFilters.term) return false;
+    if (recordFilters.status && record.status !== recordFilters.status) return false;
+    const query = recordFilters.searchTerm.trim().toLowerCase();
+    return !query || `${record.student_no} ${fullName(record)} ${record.class_name} ${record.term_name} ${record.school_year}`
+      .toLowerCase().includes(query);
+  }
+
+  function mockMatches(record, includeDeleted = false) {
+    if (Boolean(record.deleted_at) !== includeDeleted) return false;
+    if (mockFilters.className && record.class_name !== mockFilters.className) return false;
+    if (mockFilters.academicYear && record.academic_year !== mockFilters.academicYear) return false;
+    if (mockFilters.term && record.term !== mockFilters.term) return false;
+    const label = record.custom_name || `Mock ${record.mock_number}`;
+    if (mockFilters.mock && label !== mockFilters.mock) return false;
+    if (mockFilters.published && String(Number(record.published)) !== mockFilters.published) return false;
+    const query = mockFilters.searchTerm.trim().toLowerCase();
+    return !query || `${record.student_no} ${fullName(record)} ${record.class_name} ${label} ${record.term} ${record.academic_year}`
+      .toLowerCase().includes(query);
+  }
+
+  function academicRows(records, { deleted = false, reportCards = false } = {}) {
+    if (!records.length) return ui.emptyRow(8, deleted ? 'No deleted academic records' : 'No academic records found',
+      'Adjust the filters or add a new class results batch.');
+    return records.map((record) => `<tr>
+      <td><strong>${ui.escape(record.student_no)}</strong><span class="subtext">${ui.escape(fullName(record))}</span></td>
+      <td>${ui.escape(record.class_name)}</td><td>${ui.escape(record.term_name)} ${ui.escape(record.school_year)}</td>
+      <td>${record.subjects.length}</td><td><strong>${record.totalScore}</strong> / ${record.maximumScore}
+        <span class="subtext">${record.averageScore}%</span></td>
+      <td>${record.position ? `${ordinal(record.position)} / ${record.totalStudents}` : '—'}</td>
+      <td>${ui.badge(record.status)}</td>
+      <td class="row-actions">
+        <button class="button secondary small" data-action="${reportCards ? 'show-record' : 'show-record'}" data-id="${record.id}">View</button>
+        ${deleted
+          ? `<button class="button secondary small" data-action="restore-record" data-id="${record.id}">Restore</button>`
+          : `<button class="button secondary small" data-action="edit-record" data-id="${record.id}">Edit</button>
+            <button class="button secondary small" data-action="toggle-record-status" data-id="${record.id}"
+              data-status="${record.status === 'published' ? 'draft' : 'published'}">${record.status === 'published' ? 'Unpublish' : 'Publish'}</button>
+            <button class="button danger small" data-action="delete-record" data-id="${record.id}">Delete</button>`}
+      </td></tr>`).join('');
+  }
+
+  function academicTable(records, options) {
+    return `<div class="table-wrap"><table><thead><tr>
+      <th>Student</th><th>Class</th><th>Term</th><th>Subjects</th><th>Total / %</th><th>Rank</th><th>Status</th><th>Actions</th>
+    </tr></thead><tbody>${academicRows(records, options)}</tbody></table></div>`;
+  }
+
+  function recordList(data, subView) {
+    const deleted = subView === 'deleted';
+    const records = data.recordSheets.filter((record) => recordMatches(record, deleted));
+    const title = deleted ? 'Deleted records' : subView === 'cards' ? 'Student report cards' : 'Academic records';
+    const buttons = deleted ? '' : `<button class="button" data-action="create-record">Create class records</button>`;
+    const exportButton = deleted ? '' : `<button class="button secondary" data-action="export-records">Export CSV</button>`;
+    return `<section class="panel"><div class="panel-head"><div><h3>${title}</h3>
+      <p>${records.length} ${records.length === 1 ? 'student record' : 'student records'} · ${subView === 'cards' ? 'select a record to print a report card' : 'bulk class entry and term results'}</p></div>
+      <div class="academic-toolbar">${exportButton}${buttons}</div></div>
+      <div class="panel-body">${filterForm('record', data)}</div>
+      ${academicTable(records, { deleted, reportCards: subView === 'cards' })}</section>`;
+  }
+
+  function recordAnalytics(data, merit = false) {
+    const records = data.recordSheets.filter((record) => recordMatches(record));
+    if (merit) {
+      const sorted = [...records].sort((a, b) => a.position - b.position
+        || b.totalScore - a.totalScore || fullName(a).localeCompare(fullName(b)));
+      return `<section class="panel"><div class="panel-head"><div><h3>Order of merit</h3>
+        <p>Student positions are calculated within each class, school year, and term.</p></div></div>
+        <div class="panel-body">${filterForm('record', data)}</div>${academicTable(sorted, { reportCards: true })}</section>`;
+    }
+    const groups = new Map();
+    for (const record of records) {
+      const key = `${record.class_name} · ${record.term_name} ${record.school_year}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(record);
+    }
+    const rows = [...groups.entries()].map(([label, group]) => {
+      const average = group.reduce((sum, record) => sum + record.averageScore, 0) / group.length;
+      const published = group.filter((record) => record.status === 'published').length;
+      return `<tr><td>${ui.escape(label)}</td><td>${group.length}</td><td>${average.toFixed(1)}%</td>
+        <td>${published} / ${group.length}</td><td><div class="academic-bar"><span style="width:${Math.min(100, Math.max(0, average))}%"></span></div></td></tr>`;
+    }).join('') || ui.emptyRow(5, 'No analytics available', 'Create academic records to see class performance.');
+    return `<section class="panel"><div class="panel-head"><div><h3>Academic analytics</h3>
+      <p>Class averages and publishing progress from the filtered records.</p></div></div>
+      <div class="panel-body">${filterForm('record', data)}</div>
+      <div class="table-wrap"><table><thead><tr><th>Class / term</th><th>Students</th><th>Average</th><th>Published</th><th>Performance</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></section>`;
+  }
+
+  function mockRows(records, deleted = false) {
+    if (!records.length) return ui.emptyRow(9, deleted ? 'No deleted mock results' : 'No mock results found',
+      'Adjust the filters or create mock results for a JHS class.');
+    return records.map((record) => `<tr><td><strong>${ui.escape(record.student_no)}</strong>
+      <span class="subtext">${ui.escape(fullName(record))}</span></td><td>${ui.escape(record.class_name)}</td>
+      <td>${ui.escape(record.custom_name || `Mock ${record.mock_number}`)} · ${ui.escape(record.term)} ${ui.escape(record.academic_year)}</td>
+      <td>${record.subjects.length}</td><td><strong>${record.total_score}</strong></td><td>${record.average_score}%</td>
+      <td>${record.position ? `${ordinal(record.position)} / ${record.total_students}` : '—'}</td>
+      <td>${ui.badge(record.published ? 'Published' : 'Draft')}</td><td class="row-actions">
+        <button class="button secondary small" data-action="show-mock" data-id="${record.id}">View</button>
+        ${deleted ? `<button class="button secondary small" data-action="restore-mock" data-id="${record.id}">Restore</button>`
+          : `<button class="button secondary small" data-action="edit-mock" data-id="${record.id}">Edit</button>
+            <button class="button secondary small" data-action="toggle-mock-status" data-id="${record.id}"
+              data-published="${record.published ? 'false' : 'true'}">${record.published ? 'Unpublish' : 'Publish'}</button>
+            <button class="button danger small" data-action="delete-mock" data-id="${record.id}">Delete</button>`}
+      </td></tr>`).join('');
+  }
+
+  function mockTable(records, deleted = false) {
+    return `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Class</th><th>Mock</th><th>Subjects</th>
+      <th>Total</th><th>Average</th><th>Rank</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>${mockRows(records, deleted)}</tbody></table></div>`;
+  }
+
+  function mockList(data, subView) {
+    const deleted = subView === 'deleted';
+    const records = data.mockRecords.filter((record) => mockMatches(record, deleted));
+    const title = deleted ? 'Deleted mock results' : subView === 'reports' ? 'Mock report cards' : 'Mock results';
+    return `<section class="panel"><div class="panel-head"><div><h3>${title}</h3>
+      <p>${records.length} student result${records.length === 1 ? '' : 's'} · JHS mock subject scores out of 100</p></div>
+      <div class="academic-toolbar">${deleted ? '' : `<button class="button secondary" data-action="export-mocks">Export CSV</button>
+        <button class="button" data-action="create-mock">Bulk create mock results</button>`}</div></div>
+      <div class="panel-body">${filterForm('mock', data)}</div>${mockTable(records, deleted)}</section>`;
+  }
+
+  function mockResultsSheet(data) {
+    const records = data.mockRecords.filter((record) => mockMatches(record));
+    const subjectNames = [...new Set(records.flatMap((record) => record.subjects.map((subject) => subject.subjectName)))]
+      .sort((a, b) => a.localeCompare(b));
+    const rows = records.sort((a, b) => a.position - b.position || b.total_score - a.total_score)
+      .map((record) => {
+        const values = new Map(record.subjects.map((subject) => [subject.subjectName, subject.score]));
+        return `<tr><td>${record.position ? ordinal(record.position) : '—'}</td><td>${ui.escape(record.student_no)}</td>
+          <td>${ui.escape(fullName(record))}</td>${subjectNames.map((subject) => `<td>${values.get(subject) ?? '—'}</td>`).join('')}
+          <td>${record.total_score}</td><td>${record.average_score}%</td></tr>`;
+      }).join('') || ui.emptyRow(subjectNames.length + 5, 'No results to display', 'Choose filters containing mock results.');
+    return `<section class="panel"><div class="panel-head"><div><h3>Mock order of merit results sheet</h3>
+      <p>Filtered mock results, ranked within each class and mock.</p></div>
+      <div class="academic-toolbar"><button class="button secondary" data-action="print-mock-results">Print</button>
+        <button class="button secondary" data-action="export-mocks">Export CSV</button></div></div>
+      <div class="panel-body">${filterForm('mock', data)}</div>
+      <div id="mock-results-print" class="academic-print-block"><h2>${ui.escape(data.schoolProfile.schoolName || 'School')}</h2>
+        <p>Mock Results · Order of Merit</p><div class="table-wrap"><table><thead><tr><th>Rank</th><th>Student ID</th><th>Student</th>
+        ${subjectNames.map((name) => `<th>${ui.escape(name)}</th>`).join('')}<th>Total</th><th>Average</th></tr></thead>
+        <tbody>${rows}</tbody></table></div></div></section>`;
+  }
+
+  function subjectInput(subject, studentId, index, mode, existing = {}) {
+    const escapedName = ui.escape(subject);
+    const prefix = `${studentId}-${index}`;
+    if (mode === 'legacy') {
+      return `<tr data-academic-subject data-subject-name="${escapedName}" data-legacy="true">
+        <td>${escapedName}</td><td colspan="2"><label class="sr-only" for="legacy-${prefix}">Existing score</label>
+          <input id="legacy-${prefix}" class="academic-mark" type="number" min="0" max="${ui.escape(existing.maxScore)}"
+            step="0.01" value="${ui.escape(existing.score)}" data-mark-field="legacyScore">
+          <span class="muted"> / ${ui.escape(existing.maxScore)} (existing score)</span>
+          <input type="hidden" value="${ui.escape(existing.maxScore)}" data-mark-field="legacyMaxScore"></td></tr>`;
+    }
+    return `<tr data-academic-subject data-subject-name="${escapedName}">
+      <td>${escapedName}</td><td><label class="sr-only" for="class-${prefix}">${escapedName} class mark out of 50</label>
+        <input id="class-${prefix}" class="academic-mark" type="number" min="0" max="50" step="0.01"
+          value="${ui.escape(existing.classScore ?? '')}" data-mark-field="classScore" placeholder="/50"></td>
+      <td><label class="sr-only" for="exam-${prefix}">${escapedName} exam mark out of 50</label>
+        <input id="exam-${prefix}" class="academic-mark" type="number" min="0" max="50" step="0.01"
+          value="${ui.escape(existing.examScore ?? '')}" data-mark-field="examScore" placeholder="/50"></td></tr>`;
+  }
+
+  function openRecordForm(data, env, record = null, selectedClass = '') {
+    const className = record?.class_name || selectedClass || schoolClasses(data)[0] || '';
+    const students = record
+      ? data.students.filter((student) => student.id === record.student_id)
+      : data.students.filter((student) => student.status === 'Active' && student.class_name === className);
+    const subjects = record
+      ? record.subjects.map((subject) => subject.subjectName)
+      : subjectsForClass(data, className);
+    const term = record?.term_name || data.terms.find((item) => item.is_current)?.name || termNames(data)[0];
+    const year = record?.school_year || data.terms.find((item) => item.is_current)?.school_year || currentAcademicYear();
+    const existingByName = new Map((record?.subjects || []).map((subject) => [subject.subjectName, subject]));
+    const classOptions = schoolClasses(data);
+    const promotionOptions = [{ value: '', label: 'Not recorded' }, ...classOptions.map((item) => ({ value: item, label: item }))];
+    const studentForms = students.map((student, studentIndex) => {
+      const fields = subjects.map((name, subjectIndex) => {
+        const existing = existingByName.get(name);
+        const mode = existing?.legacy ? 'legacy' : 'components';
+        return subjectInput(name, student.id, subjectIndex, mode, existing || {});
+      }).join('');
+      const promotion = record?.promoted_to || '';
+      return `<fieldset class="record-student-group" data-entry-student="${student.id}">
+        <legend>${ui.escape(student.student_no)} · ${ui.escape(fullName(student))}</legend>
+        <div class="form-grid three academic-student-meta">
+          ${ui.textField('Days attended', `student-${student.id}-attendance`, record?.days_attended ?? '', { type: 'number', min: '0', step: '1', maxLength: 3 })}
+          ${ui.selectField('Promoted to', `student-${student.id}-promoted`, promotionOptions, promotion, false)}
+          ${ui.textField('Teacher remarks', `student-${student.id}-remarks`, record?.remarks || '', { maxLength: 1000 })}
+        </div><div class="table-wrap academic-mark-table"><table><thead><tr><th>Subject</th>
+          <th>${record?.subjects.some((item) => item.legacy) ? 'Class / existing score' : 'Class / 50'}</th>
+          <th>${record?.subjects.some((item) => item.legacy) ? 'Exam / 50' : 'Exam / 50'}</th></tr></thead>
+          <tbody>${fields || ui.emptyRow(3, 'No subjects configured', 'Add subjects in Academics setup.')}</tbody></table></div>
+      </fieldset>`;
+    }).join('');
+    const html = `    <form data-form="academic-record-sheet" data-portal="academics" data-class-selected="${ui.escape(className)}"
+      ${record ? `data-id="${record.id}"` : ''}>
+      <div class="academic-form-note"><strong>Class score: 50 marks · Exam score: 50 marks.</strong>
+        <span>Each student receives an individual report record. Existing legacy scores remain in their original scale until edited.</span></div>
+      <div class="form-grid three">
+        ${ui.selectField('Class', 'className', classOptions, className)}
+        ${ui.selectField('School year', 'schoolYear', academicYears(data), year)}
+        ${ui.selectField('Term', 'term', termNames(data), term)}
+        ${ui.textField('Days in session', 'daysInSession', record?.days_in_session || '', { type: 'number', min: '0', step: '1' })}
+        ${ui.textField('Vacation date', 'vacationDate', record?.vacation_date || '', { type: 'date' })}
+        ${ui.textField('Next term begins', 'nextTermBegins', record?.next_term_begins || '', { type: 'date' })}
+        ${ui.selectField('Record status', 'status', ['draft', 'published'], record?.status || 'draft')}
+      </div>
+      ${studentForms || '<p class="muted">No active students are enrolled in this class.</p>'}
+      <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
+        <button class="button" type="submit" ${students.length ? '' : 'disabled'}>${record ? 'Save changes' : 'Save class records'}</button></div>
+    </form>`;
+    ui.openModal(record ? 'Edit academic record' : 'Bulk create academic records', html, true);
+  }
+
+  function openMockForm(data, record = null, selectedClass = '') {
+    const jhsClasses = schoolClasses(data).filter(isJhs);
+    const className = record?.class_name || selectedClass || jhsClasses[0] || '';
+    const students = record
+      ? data.students.filter((student) => student.id === record.student_id)
+      : data.students.filter((student) => student.status === 'Active' && student.class_name === className);
+    const subjectNames = record
+      ? record.subjects.map((subject) => subject.subjectName)
+      : subjectsForClass(data, className);
+    const names = new Map((record?.subjects || []).map((subject) => [subject.subjectName, subject.score]));
+    const studentGroups = students.map((student) => `<fieldset class="record-student-group" data-mock-student="${student.id}">
+      <legend>${ui.escape(student.student_no)} · ${ui.escape(fullName(student))}</legend>
+      <div class="table-wrap academic-mark-table"><table><thead><tr><th>Subject</th><th>Mock mark / 100</th></tr></thead>
+        <tbody>${subjectNames.map((name, index) => `<tr data-mock-subject data-subject-name="${ui.escape(name)}">
+          <td>${ui.escape(name)}</td><td><label class="sr-only" for="mock-${student.id}-${index}">${ui.escape(name)} mark</label>
+            <input id="mock-${student.id}-${index}" class="academic-mark" type="number" min="0" max="100" step="0.01"
+              value="${ui.escape(names.get(name) ?? '')}" data-mark-field="mockScore"></td></tr>`).join('')}</tbody></table></div>
+      <div class="form-grid"><div class="field"><label for="mock-remarks-${student.id}">Remarks</label>
+        <input id="mock-remarks-${student.id}" data-student-remarks value="${ui.escape(record?.remarks || '')}" maxlength="1000"></div></div>
+    </fieldset>`).join('');
+    const customName = record?.custom_name || '';
+    const mockNumber = record?.mock_number ? String(record.mock_number) : record ? 'custom' : '1';
+    const html = `<form data-form="mock-records" data-portal="academics" data-class-selected="${ui.escape(className)}"
+      ${record ? `data-id="${record.id}"` : ''}>
+      <div class="academic-form-note"><strong>Mock marks are entered out of 100.</strong>
+        <span>Ranks are calculated within the selected class, year, term, and mock.</span></div>
+      <div class="form-grid three">
+        ${ui.selectField('Class', 'className', jhsClasses, className)}
+        ${ui.selectField('School year', 'academicYear', academicYears(data), record?.academic_year || currentAcademicYear())}
+        ${ui.selectField('Term', 'term', termNames(data), record?.term || termNames(data)[0])}
+        ${ui.selectField('Mock number', 'mockNumber', [
+          ...Array.from({ length: 20 }, (_, index) => ({ value: String(index + 1), label: `Mock ${index + 1}` })),
+          { value: 'custom', label: 'Custom mock name' }
+        ], mockNumber)}
+        ${ui.textField('Custom mock name (when selected)', 'customName', customName, { maxLength: 80 })}
+        <label class="check-option academic-publish-check"><input type="checkbox" name="published" ${record?.published ? 'checked' : ''}>
+          Publish results</label>
+      </div>${studentGroups || '<p class="muted">There are no JHS classes or active students to enter mock results for.</p>'}
+      <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
+        <button class="button" type="submit" ${students.length ? '' : 'disabled'}>${record ? 'Save mock changes' : 'Save mock results'}</button></div>
+    </form>`;
+    ui.openModal(record ? 'Edit mock result' : 'Bulk create mock results', html, true);
+    const form = document.querySelector('#modal-root form[data-form="mock-records"]');
+    if (form) {
+      form.elements.customName.disabled = mockNumber !== 'custom';
+      form.elements.customName.required = mockNumber === 'custom';
+    }
+  }
+
+  function ordinal(value) {
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < 1) return '—';
+    const suffix = number % 100 >= 11 && number % 100 <= 13 ? 'th'
+      : ({ 1: 'st', 2: 'nd', 3: 'rd' })[number % 10] || 'th';
+    return `${number}${suffix}`;
+  }
+
+  function schoolHeader(data, subtitle) {
+    const logo = data.logos.primary || data.logos.secondary;
+    return `<div class="academic-report-heading">${logo ? `<img src="${ui.escape(logo)}" alt="School crest">` : ''}
+      <div><h2>${ui.escape(data.schoolProfile.schoolName || 'School')}</h2>
+      <p>${ui.escape(data.schoolProfile.motto || '')}</p><strong>${ui.escape(subtitle)}</strong></div>
+      ${data.logos.secondary ? `<img src="${ui.escape(data.logos.secondary)}" alt="Second school logo">` : ''}</div>`;
+  }
+
+  function openAcademicReport(record, data) {
+    const displaySubjects = record.subjects.map((subject) => ({
+      ...subject,
+      percent: Number(subject.maxScore) ? Number(subject.score) / Number(subject.maxScore) * 100 : 0,
+      total: Number(subject.score)
+    }));
+    const aggregate = isJhs(record.class_name)
+      ? grades.calculateJhsAggregate(displaySubjects.map((subject) => ({ subjectName: subject.subjectName, total: subject.percent })))
+      : null;
+    const subjectRows = displaySubjects.map((subject) => {
+      const grade = grades.getAcademicGrade(subject.percent, record.class_name);
+      return `<tr><td>${ui.escape(subject.subjectName)}</td>
+        <td>${subject.legacy ? '—' : `${ui.escape(subject.classScore)} / 50`}</td>
+        <td>${subject.legacy ? '—' : `${ui.escape(subject.examScore)} / 50`}</td>
+        <td>${ui.escape(subject.score)} / ${ui.escape(subject.maxScore)}</td>
+        <td>${grade ? `${ui.escape(grade.grade)} · ${ui.escape(grade.label)}` : '—'}</td></tr>`;
+    }).join('');
+    const photo = record.photo ? `<img class="academic-student-photo" src="${ui.escape(record.photo)}" alt="Student photograph">` : '';
+    const signature = data.schoolProfile.useHeadmasterSignature && data.schoolProfile.headmasterSignature
+      ? `<img class="academic-signature" src="${ui.escape(data.schoolProfile.headmasterSignature)}" alt="Headmaster signature">` : '';
+    const stamp = data.schoolProfile.officialStamp
+      ? `<img class="academic-stamp" src="${ui.escape(data.schoolProfile.officialStamp)}" alt="School stamp">` : '';
+    const report = `<section id="academic-record-print" class="academic-print-block">
+      ${schoolHeader(data, `Academic Report · ${record.term_name} ${record.school_year}`)}
+      <div class="academic-report-student">${photo}<div><h3>${ui.escape(fullName(record))}</h3>
+        <p>Student ID: ${ui.escape(record.student_no)} · Class: ${ui.escape(record.class_name)}</p>
+        <p>Position: ${record.position ? `${ordinal(record.position)} of ${record.totalStudents}` : '—'} · Status: ${ui.escape(record.status)}</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Subject</th><th>Class</th><th>Exam</th><th>Total</th><th>Grade</th></tr></thead>
+        <tbody>${subjectRows || ui.emptyRow(5, 'No subject marks recorded', 'This report has no subject scores.')}</tbody></table></div>
+      <div class="academic-report-summary"><span>Total: <strong>${record.totalScore} / ${record.maximumScore}</strong></span>
+        <span>Percentage: <strong>${record.averageScore}%</strong></span>
+        ${aggregate ? `<span>BECE-style aggregate: <strong>${aggregate}</strong></span>` : ''}</div>
+      <div class="academic-report-meta"><span>Attendance: ${record.days_attended} / ${record.days_in_session} days</span>
+        <span>Promoted to: ${ui.escape(record.promoted_to || '—')}</span>
+        <span>Vacation: ${ui.escape(record.vacation_date || '—')}</span>
+        <span>Next term begins: ${ui.escape(record.next_term_begins || '—')}</span></div>
+      <p class="academic-report-remarks"><strong>Teacher's remarks:</strong> ${ui.escape(record.remarks || '—')}</p>
+      <div class="academic-report-signatures"><div>${signature}<span>Headteacher / Headmistress</span></div>
+        <div>${stamp}<span>Official school stamp</span></div></div></section>`;
+    ui.openModal('Academic report card', `<div class="academic-report-actions">
+      <button class="button secondary" data-action="print-academic-report">Print / Save as PDF</button></div>${report}`, true);
+  }
+
+  function openMockReport(record, data) {
+    const subjectRows = record.subjects.map((subject) => {
+      const grade = grades.getAcademicGrade(subject.score, record.class_name);
+      return `<tr><td>${ui.escape(subject.subjectName)}</td><td>${subject.score ?? '—'}</td>
+        <td>${grade ? `${ui.escape(grade.grade)} · ${ui.escape(grade.label)}` : '—'}</td></tr>`;
+    }).join('');
+    const aggregate = isJhs(record.class_name) ? grades.calculateJhsAggregate(record.subjects) : null;
+    const report = `<section id="mock-record-print" class="academic-print-block">
+      ${schoolHeader(data, `${ui.escape(record.custom_name || `Mock ${record.mock_number}`)} · ${record.term} ${record.academic_year}`)}
+      <div class="academic-report-student">${record.photo ? `<img class="academic-student-photo" src="${ui.escape(record.photo)}" alt="Student photograph">` : ''}
+        <div><h3>${ui.escape(fullName(record))}</h3><p>Student ID: ${ui.escape(record.student_no)} · Class: ${ui.escape(record.class_name)}</p>
+          <p>Position: ${record.position ? `${ordinal(record.position)} of ${record.total_students}` : '—'}</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Subject</th><th>Mark / 100</th><th>Grade</th></tr></thead>
+        <tbody>${subjectRows || ui.emptyRow(3, 'No subject marks', 'No mock marks recorded.')}</tbody></table></div>
+      <div class="academic-report-summary"><span>Total: <strong>${record.total_score}</strong></span>
+        <span>Average: <strong>${record.average_score}%</strong></span>
+        ${aggregate ? `<span>BECE-style aggregate: <strong>${aggregate}</strong></span>` : ''}</div>
+      <p class="academic-report-remarks"><strong>Remarks:</strong> ${ui.escape(record.remarks || '—')}</p></section>`;
+    ui.openModal('Mock report card', `<div class="academic-report-actions">
+      <button class="button secondary" data-action="print-mock-report">Print / Save as PDF</button></div>${report}`, true);
+  }
+
+  function reportList(data) {
+    const records = data.recordSheets.filter((record) => recordMatches(record));
+    return `<section class="panel"><div class="panel-head"><div><h3>Report cards</h3>
+      <p>Open a student academic record to review or print the report card.</p></div></div>
+      <div class="panel-body">${filterForm('record', data)}</div>${academicTable(records, { reportCards: true })}</section>`;
+  }
+
+  function mockGesReport(data) {
+    const records = data.mockRecords.filter((record) => mockMatches(record));
+    const rows = records.map((record) => {
+      const aggregate = grades.calculateJhsAggregate(record.subjects);
+      return `<tr><td>${ui.escape(record.student_no)}</td><td>${ui.escape(fullName(record))}</td>
+        <td>${ui.escape(record.class_name)}</td><td>${ui.escape(record.custom_name || `Mock ${record.mock_number}`)}</td>
+        <td>${record.total_score}</td><td>${record.average_score}%</td><td>${aggregate ?? '—'}</td>
+        <td>${record.position ? ordinal(record.position) : '—'}</td>
+        <td><button class="button secondary small" data-action="show-mock" data-id="${record.id}">View report</button></td></tr>`;
+    }).join('') || ui.emptyRow(9, 'No GES mock reports', 'Choose filters containing JHS mock results.');
+    return `<section class="panel"><div class="panel-head"><div><h3>GES mock reports</h3>
+      <p>Subject grades follow the GES 1–9 scale; aggregate requires the four core subjects and at least two other subjects.</p></div></div>
+      <div class="panel-body">${filterForm('mock', data)}</div><div class="table-wrap"><table><thead><tr>
+        <th>Student ID</th><th>Student</th><th>Class</th><th>Mock</th><th>Total</th><th>Average</th><th>Aggregate</th><th>Rank</th><th></th>
+      </tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  }
+
+  function navButton(label, action, selected) {
+    return `<button class="academic-tab ${selected ? 'active' : ''}" data-action="${action.action}"
+      data-view="${action.view}" type="button">${ui.escape(label)}</button>`;
+  }
+
+  function sectionNav(items, selected, action) {
+    return `<nav class="academic-subnav" aria-label="Academics section">${items.map(([key, label]) =>
+      `<button type="button" class="${selected === key ? 'active' : ''}" data-action="${action}" data-view="${key}">${ui.escape(label)}</button>`
+    ).join('')}</nav>`;
+  }
+
+  function dashboard(data) {
+    const activeRecords = data.recordSheets.filter((record) => !record.deleted_at);
+    const activeMocks = data.mockRecords.filter((record) => !record.deleted_at);
+    const recordGroups = new Set(activeRecords.map((record) => `${record.class_name}:${record.school_year}:${record.term_name}`));
+    return `<div class="academic-stat-grid">
+      <article class="academic-stat"><span>Academic reports</span><strong>${activeRecords.length}</strong><small>${recordGroups.size} class / term groups</small></article>
+      <article class="academic-stat"><span>Published reports</span><strong>${activeRecords.filter((record) => record.status === 'published').length}</strong><small>Student records available</small></article>
+      <article class="academic-stat"><span>Mock results</span><strong>${activeMocks.length}</strong><small>${activeMocks.filter((record) => record.published).length} published</small></article>
+      <article class="academic-stat"><span>Subjects configured</span><strong>${data.subjects.length}</strong><small>${schoolClasses(data).length} school classes</small></article>
+    </div><div class="academic-dashboard-grid">
+      <section class="panel"><div class="panel-head"><div><h3>Academic records</h3><p>Bulk entry, report cards, rankings, analytics, and recovery.</p></div>
+        <button class="button" data-action="create-record">Create records</button></div>
+        <div class="panel-body">${academicTable(activeRecords.slice(0, 8), { reportCards: true })}</div></section>
+      <section class="panel"><div class="panel-head"><div><h3>Mocks</h3><p>JHS mock results and order-of-merit sheets.</p></div>
+        <button class="button secondary" data-action="create-mock">Create mock</button></div>
+        <div class="panel-body">${mockTable(activeMocks.slice(0, 8))}</div></section>
+    </div>`;
+  }
+
+  function recordSection(data) {
+    const items = [['all', 'Records'], ['query', 'Query & export'], ['cards', 'Report cards'],
+      ['analytics', 'Analytics'], ['merit', 'Order of merit'], ['deleted', 'Deleted / restore']];
+    const content = recordView === 'analytics' ? recordAnalytics(data)
+      : recordView === 'merit' ? recordAnalytics(data, true)
+        : recordView === 'deleted' ? recordList(data, 'deleted')
+          : recordView === 'cards' ? reportList(data)
+            : recordList(data, recordView);
+    return `${sectionNav(items, recordView, 'academic-record-view')}${content}`;
+  }
+
+  function mockSection(data) {
+    const items = [['results', 'Results'], ['query', 'Query & export'], ['reports', 'Report cards'],
+      ['sheet', 'Results sheet'], ['ges', 'GES report'], ['deleted', 'Deleted / restore']];
+    const content = mockView === 'sheet' ? mockResultsSheet(data)
+      : mockView === 'ges' ? mockGesReport(data)
+        : mockView === 'deleted' ? mockList(data, 'deleted')
+          : mockList(data, mockView);
+    return `${sectionNav(items, mockView, 'academic-mock-view')}${content}`;
+  }
+
+  function setupSection(data) {
     const currentTerm = data.terms.find((term) => term.is_current);
     const terms = data.terms.length ? data.terms.map((term) => `<div class="mini-row">
       <div><strong>${ui.escape(term.name)} · ${ui.escape(term.school_year)}</strong>
         <small>${term.is_current ? 'Current term' : `${ui.date(term.start_date)} – ${ui.date(term.end_date)}`}</small></div>
       <div class="row-actions">${term.is_current ? ui.badge('Current') : ''}
         <button class="button secondary small" data-action="edit-term" data-id="${term.id}">Edit</button></div></div>`).join('')
-      : '<p class="muted">No terms configured yet.</p>';
+      : '<p class="muted">No terms configured yet. Bulk record entry can create a term when saved.</p>';
     const subjects = data.subjects.length ? data.subjects.map((subject) => `<div class="mini-row">
       <div><strong>${ui.escape(subject.name)} <span class="muted">(${ui.escape(subject.code)})</span></strong>
         <small>${ui.escape(subject.class_level || 'All classes')}</small></div>
       <button class="button secondary small" data-action="edit-subject" data-id="${subject.id}">Edit</button></div>`).join('')
-      : '<p class="muted">No subjects configured yet.</p>';
-    const rows = data.records.length ? data.records.map((record) => `<tr data-search="${ui.escape([
-      record.student_no, record.first_name, record.last_name, record.term_name, record.school_year, record.subject_name
-    ].join(' ').toLowerCase())}">
-      <td><strong>${ui.escape(record.student_no)}</strong><span class="subtext">${ui.escape(`${record.first_name} ${record.last_name}`)}</span></td>
-      <td>${ui.escape(record.term_name)} ${ui.escape(record.school_year)}</td><td>${ui.escape(record.subject_name)}</td>
-      <td><strong>${ui.escape(record.score)} / ${ui.escape(record.max_score)}</strong></td>
-      <td>${record.max_score ? `${Math.round(record.score / record.max_score * 100)}%` : '—'}</td>
-      <td>${ui.escape(record.remarks || '—')}</td></tr>`).join('')
-      : ui.emptyRow(6, 'No academic scores recorded', 'Add a term, subject, and student score to get started.');
-
-    const students = data.students.filter((student) => student.status === 'Active' && !student.deleted_at)
-      .map((student) => ({ value: student.id, label: `${student.student_no} · ${student.first_name} ${student.last_name}` }));
-    const termOptions = data.terms.map((term) => ({ value: term.id, label: `${term.name} ${term.school_year}${term.is_current ? ' · Current' : ''}` }));
-    const subjectOptions = data.subjects.map((subject) => ({ value: subject.id, label: `${subject.name} (${subject.code})` }));
-    const scoreForm = students.length && termOptions.length && subjectOptions.length ? `<form data-form="academic-record" data-portal="academics">
-      <div class="form-grid three">
-        ${ui.selectField('Student', 'studentId', students)}
-        ${ui.selectField('Term', 'termId', termOptions, currentTerm?.id || termOptions[0].value)}
-        ${ui.selectField('Subject', 'subjectId', subjectOptions)}
-        ${ui.textField('Score', 'score', '', { type: 'number', required: true, min: '0', step: '0.01' })}
-        ${ui.textField('Maximum score', 'maxScore', '100', { type: 'number', required: true, min: '0.01', step: '0.01' })}
-        ${ui.textField('Remarks', 'remarks')}
-      </div><div class="form-actions"><button class="button" type="submit">Save score</button></div></form>`
-      : '<p class="muted">Add an active student, a term, and a subject before recording scores.</p>';
-
-    return `${ui.heading('Academics', 'Configure academic years, terms, and subjects, then review student assessment records.')}
-      <div class="split-grid"><div>
-        <section class="panel"><div class="panel-head"><div><h3>Academic terms</h3>
-          <p>${currentTerm ? `Current: ${ui.escape(currentTerm.name)} ${ui.escape(currentTerm.school_year)}` : 'Set the term used for reporting'}</p></div></div>
-          <div class="panel-body"><form data-form="term-create" data-portal="academics"><div class="form-grid">
-            ${ui.textField('Term name', 'name', '', { required: true })}
-            ${ui.textField('School year', 'schoolYear', new Date().getFullYear() + '/' + (new Date().getFullYear() + 1), { required: true })}
-            ${ui.textField('Start date', 'startDate', '', { type: 'date' })}
-            ${ui.textField('End date', 'endDate', '', { type: 'date' })}
-            <label class="check-option"><input type="checkbox" name="isCurrent"> Set as current term</label>
-          </div><div class="form-actions"><button class="button small" type="submit">Add term</button></div></form>
-          <div class="mini-list">${terms}</div></div>
-        </section>
-        <section class="panel"><div class="panel-head"><div><h3>Subjects</h3><p>${data.subjects.length} subject${data.subjects.length === 1 ? '' : 's'}</p></div></div>
-          <div class="panel-body"><form data-form="subject-create" data-portal="academics"><div class="form-grid">
-            ${ui.textField('Subject name', 'name', '', { required: true })}
-            ${ui.textField('Subject code', 'code', '', { required: true })}
-            ${ui.textField('Class level', 'classLevel')}
-          </div><div class="form-actions"><button class="button small" type="submit">Add subject</button></div></form>
-          <div class="mini-list">${subjects}</div></div></section>
-      </div>
-      <section class="panel"><div class="panel-head"><div><h3>Record an academic score</h3>
-        <p>For detailed class assessment books, use the Tutors portal.</p></div></div>
-        <div class="panel-body">${scoreForm}</div></section>
-      </div>
-      <section class="panel"><div class="panel-head"><div><h3>Academic records</h3><p>Scores by student, term, and subject</p></div>
-        <input class="search-input" data-filter="academic-records" placeholder="Search records" aria-label="Search academic records"></div>
-        <div class="table-wrap"><table><thead><tr><th>Student</th><th>Term</th><th>Subject</th><th>Score</th><th>Percentage</th><th>Remarks</th></tr></thead>
-          <tbody>${rows}</tbody></table></div></section>`;
+      : '<p class="muted">No subjects configured. Standard subject suggestions are available for bulk entry.</p>';
+    return `<div class="split-grid"><section class="panel"><div class="panel-head"><div><h3>Academic terms</h3>
+      <p>${currentTerm ? `Current: ${ui.escape(currentTerm.name)} ${ui.escape(currentTerm.school_year)}` : 'Terms may also be created during result entry.'}</p></div></div>
+      <div class="panel-body"><form data-form="term-create" data-portal="academics"><div class="form-grid">
+        ${ui.textField('Term name', 'name', '', { required: true })}
+        ${ui.textField('School year', 'schoolYear', currentAcademicYear(), { required: true })}
+        ${ui.textField('Start date', 'startDate', '', { type: 'date' })}
+        ${ui.textField('End date', 'endDate', '', { type: 'date' })}
+        <label class="check-option"><input type="checkbox" name="isCurrent"> Set as current term</label>
+      </div><div class="form-actions"><button class="button small" type="submit">Add term</button></div></form>
+      <div class="mini-list">${terms}</div></div></section>
+      <section class="panel"><div class="panel-head"><div><h3>Subjects</h3><p>${data.subjects.length} configured</p></div></div>
+        <div class="panel-body"><form data-form="subject-create" data-portal="academics"><div class="form-grid">
+          ${ui.textField('Subject name', 'name', '', { required: true })}
+          ${ui.textField('Subject code', 'code', '', { required: true })}
+          ${ui.textField('Class level', 'classLevel')}
+        </div><div class="form-actions"><button class="button small" type="submit">Add subject</button></div></form>
+        <div class="mini-list">${subjects}</div></div></section></div>`;
   }
 
-  function openTerm(term, env) {
+  function render(data) {
+    data = {
+      ...data,
+      recordSheets: data.recordSheets || [],
+      mockRecords: data.mockRecords || [],
+      schoolProfile: data.schoolProfile || {},
+      logos: data.logos || {}
+    };
+    const title = activeView === 'records' ? 'Academic records'
+      : activeView === 'mocks' ? 'Mocks'
+        : activeView === 'exams' ? 'Exams'
+          : activeView === 'setup' ? 'Academic setup' : 'Academics';
+    const description = activeView === 'records'
+      ? 'Bulk class records, student report cards, rankings, analytics, and recovery.'
+      : activeView === 'mocks' ? 'Manage JHS mock results, reports, and order of merit.'
+        : activeView === 'exams' ? 'Examination dashboard'
+          : activeView === 'setup' ? 'Configure terms and subjects used across academic records.'
+            : 'Manage school academic records and mock results offline.';
+    const nav = [['dashboard', 'Overview'], ['records', 'Academic records'], ['mocks', 'Mocks'],
+      ['exams', 'Exams'], ['setup', 'Setup']];
+    let content = dashboard(data);
+    if (activeView === 'records') content = recordSection(data);
+    if (activeView === 'mocks') content = mockSection(data);
+    if (activeView === 'exams') content = `<section class="panel academic-coming-soon"><div class="academic-coming-icon">ES</div>
+      <h3>Exams dashboard · Coming soon</h3><p>This section is intentionally not active yet. Academic Records and Mocks are available now.</p></section>`;
+    if (activeView === 'setup') content = setupSection(data);
+    return `${ui.heading(title, description, activeView === 'records'
+      ? '<button class="button" data-action="create-record">New academic records</button>'
+      : activeView === 'mocks' ? '<button class="button" data-action="create-mock">New mock results</button>' : '')}
+      <nav class="academic-topnav" aria-label="Academics portal">${nav.map(([key, label]) =>
+        navButton(label, { action: 'academics-view', view: key }, activeView === key)).join('')}</nav>
+      ${content}`;
+  }
+
+  function openTerm(term) {
     const editing = Boolean(term);
     ui.openModal(editing ? 'Edit academic term' : 'Add academic term', `<form data-form="term-create"
       data-portal="academics" ${editing ? `data-id="${term.id}"` : ''}>
       <div class="form-grid">
         ${ui.textField('Term name', 'name', term?.name || '', { required: true })}
-        ${ui.textField('School year', 'schoolYear', term?.school_year || '', { required: true })}
+        ${ui.textField('School year', 'schoolYear', term?.school_year || currentAcademicYear(), { required: true })}
         ${ui.textField('Start date', 'startDate', term?.start_date || '', { type: 'date' })}
         ${ui.textField('End date', 'endDate', term?.end_date || '', { type: 'date' })}
         <label class="check-option"><input type="checkbox" name="isCurrent" ${term?.is_current ? 'checked' : ''}> Set as current term</label>
@@ -84,7 +590,7 @@
         <button class="button" type="submit">Save term</button></div></form>`);
   }
 
-  function openSubject(subject, env) {
+  function openSubject(subject) {
     const editing = Boolean(subject);
     ui.openModal(editing ? 'Edit subject' : 'Add subject', `<form data-form="subject-create" data-portal="academics"
       ${editing ? `data-id="${subject.id}"` : ''}>
@@ -96,19 +602,102 @@
         <button class="button" type="submit">Save subject</button></div></form>`);
   }
 
+  function collectAcademicStudents(form) {
+    return [...form.querySelectorAll('[data-entry-student]')].map((group) => {
+      const subjects = [...group.querySelectorAll('[data-academic-subject]')].map((row) => {
+        const values = Object.fromEntries([...row.querySelectorAll('[data-mark-field]')]
+          .map((input) => [input.dataset.markField, input.value]));
+        if (row.dataset.legacy === 'true') {
+          return {
+            subjectName: row.dataset.subjectName, legacy: true, score: values.legacyScore,
+            maxScore: values.legacyMaxScore
+          };
+        }
+        return { subjectName: row.dataset.subjectName, classScore: values.classScore, examScore: values.examScore };
+      });
+      return {
+        studentId: group.dataset.entryStudent,
+        daysAttended: group.querySelector('[name$="-attendance"]')?.value || '0',
+        promotedTo: group.querySelector('[name$="-promoted"]')?.value || '',
+        remarks: group.querySelector('[name$="-remarks"]')?.value || '',
+        subjects
+      };
+    });
+  }
+
+  function collectMockStudents(form) {
+    return [...form.querySelectorAll('[data-mock-student]')].map((group) => ({
+      studentId: group.dataset.mockStudent,
+      remarks: group.querySelector('[data-student-remarks]')?.value || '',
+      subjects: [...group.querySelectorAll('[data-mock-subject]')].map((row) => ({
+        subjectName: row.dataset.subjectName,
+        score: row.querySelector('[data-mark-field="mockScore"]')?.value ?? ''
+      }))
+    }));
+  }
+
   async function submit(form, values, env) {
     const formType = form.dataset.form;
     if (formType === 'term-create') {
-      await env.call(window.nineAs.academics.saveTerm, { ...values, id: form.dataset.id, isCurrent: form.elements.isCurrent?.checked });
+      await env.call(window.nineAs.academics.saveTerm, {
+        ...values, id: form.dataset.id, isCurrent: form.elements.isCurrent?.checked
+      });
       ui.closeModal();
       env.notify('Academic term saved.');
     } else if (formType === 'subject-create') {
       await env.call(window.nineAs.academics.saveSubject, { ...values, id: form.dataset.id });
       ui.closeModal();
       env.notify('Subject saved.');
-    } else if (formType === 'academic-record') {
-      await env.call(window.nineAs.academics.saveRecord, values);
-      env.notify('Academic score saved.');
+    } else if (formType === 'record-filter') {
+      recordFilters = { ...recordFilters, ...values };
+      env.render();
+      return true;
+    } else if (formType === 'mock-filter') {
+      mockFilters = { ...mockFilters, ...values };
+      env.render();
+      return true;
+    } else if (formType === 'academic-record-sheet') {
+      const students = collectAcademicStudents(form);
+      const studentIds = new Set(students.map((student) => Number(student.studentId)));
+      const existing = env.data.recordSheets.filter((record) => studentIds.has(record.student_id)
+        && record.school_year === values.schoolYear
+        && record.term_name.toLowerCase() === String(values.term).trim().toLowerCase()
+        && Number(record.id) !== Number(form.dataset.id));
+      if (existing.length && !window.confirm('Some students already have reports for this term. Saving will replace their existing results. Continue?')) {
+        return true;
+      }
+      const result = await env.call(window.nineAs.academics.saveRecordSheets, {
+        id: form.dataset.id,
+        overwriteExisting: existing.length > 0,
+        className: values.className,
+        schoolYear: values.schoolYear,
+        term: values.term,
+        daysInSession: values.daysInSession,
+        vacationDate: values.vacationDate,
+        nextTermBegins: values.nextTermBegins,
+        status: values.status,
+        students
+      });
+      ui.closeModal();
+      env.notify(`${result.saved} academic student record${result.saved === 1 ? '' : 's'} saved.`);
+    } else if (formType === 'mock-records') {
+      const mockNumber = values.mockNumber === 'custom' ? '' : values.mockNumber;
+      const existing = env.data.mockRecords.filter((record) => record.class_name === values.className
+        && record.academic_year === values.academicYear
+        && record.term === values.term
+        && (mockNumber ? Number(record.mock_number) === Number(mockNumber)
+          : record.custom_name.toLowerCase() === String(values.customName || '').trim().toLowerCase())
+        && Number(record.id) !== Number(form.dataset.id));
+      if (existing.length && !window.confirm('Some students already have results for this mock. Saving will replace their existing results. Continue?')) {
+        return true;
+      }
+      const result = await env.call(window.nineAs.academics.saveMocks, {
+        ...values, id: form.dataset.id, overwriteExisting: existing.length > 0,
+        mockNumber, published: form.elements.published?.checked,
+        students: collectMockStudents(form)
+      });
+      ui.closeModal();
+      env.notify(`${result.saved} mock result${result.saved === 1 ? '' : 's'} saved.`);
     } else {
       return false;
     }
@@ -116,17 +705,196 @@
     return true;
   }
 
+  async function exportRecords(type, data, env) {
+    const records = type === 'records'
+      ? data.recordSheets.filter((record) => recordMatches(record))
+      : data.mockRecords.filter((record) => mockMatches(record));
+    if (!records.length) {
+      env.notify('There are no matching records to export.', 'error');
+      return;
+    }
+    const result = await env.call(window.nineAs.academics.export, { type, ids: records.map((record) => record.id) });
+    if (result?.filePath) env.notify(`CSV exported to ${result.filePath}`);
+  }
+
   async function click(action, target, env) {
+    const data = env.data;
+    if (action === 'academics-view') {
+      activeView = target.dataset.view;
+      env.render();
+      return true;
+    }
+    if (action === 'academic-record-view') {
+      recordView = target.dataset.view;
+      env.render();
+      return true;
+    }
+    if (action === 'academic-mock-view') {
+      mockView = target.dataset.view;
+      env.render();
+      return true;
+    }
+    if (action === 'reset-record-filters') {
+      recordFilters = { className: '', schoolYear: '', term: '', status: '', searchTerm: '' };
+      env.render();
+      return true;
+    }
+    if (action === 'reset-mock-filters') {
+      mockFilters = { className: '', academicYear: '', term: '', mock: '', published: '', searchTerm: '' };
+      env.render();
+      return true;
+    }
+    if (action === 'create-record') {
+      openRecordForm(data, env);
+      return true;
+    }
+    if (action === 'edit-record') {
+      openRecordForm(data, env, data.recordSheets.find((record) => record.id === Number(target.dataset.id)));
+      return true;
+    }
+    if (action === 'show-record') {
+      openAcademicReport(data.recordSheets.find((record) => record.id === Number(target.dataset.id)), data);
+      return true;
+    }
+    if (action === 'toggle-record-status') {
+      await env.call(window.nineAs.academics.setRecordStatus, { id: target.dataset.id, status: target.dataset.status });
+      env.notify(`Academic record ${target.dataset.status}.`);
+      await env.reload('academics');
+      return true;
+    }
+    if (action === 'delete-record' || action === 'restore-record') {
+      const deleted = action === 'delete-record';
+      if (deleted && !window.confirm('Move this academic record to Deleted? It can be restored later.')) return true;
+      await env.call(window.nineAs.academics.setRecordDeleted, { id: target.dataset.id, deleted });
+      env.notify(deleted ? 'Academic record moved to Deleted.' : 'Academic record restored.');
+      await env.reload('academics');
+      return true;
+    }
+    if (action === 'create-mock') {
+      openMockForm(data);
+      return true;
+    }
+    if (action === 'edit-mock') {
+      openMockForm(data, data.mockRecords.find((record) => record.id === Number(target.dataset.id)));
+      return true;
+    }
+    if (action === 'show-mock') {
+      openMockReport(data.mockRecords.find((record) => record.id === Number(target.dataset.id)), data);
+      return true;
+    }
+    if (action === 'toggle-mock-status') {
+      await env.call(window.nineAs.academics.setMockStatus, {
+        id: target.dataset.id, published: target.dataset.published === 'true'
+      });
+      env.notify(`Mock result ${target.dataset.published === 'true' ? 'published' : 'unpublished'}.`);
+      await env.reload('academics');
+      return true;
+    }
+    if (action === 'delete-mock' || action === 'restore-mock') {
+      const deleted = action === 'delete-mock';
+      if (deleted && !window.confirm('Move this mock result to Deleted? It can be restored later.')) return true;
+      await env.call(window.nineAs.academics.setMockDeleted, { id: target.dataset.id, deleted });
+      env.notify(deleted ? 'Mock result moved to Deleted.' : 'Mock result restored.');
+      await env.reload('academics');
+      return true;
+    }
+    if (action === 'export-records') {
+      await exportRecords('records', data, env);
+      return true;
+    }
+    if (action === 'export-mocks') {
+      await exportRecords('mocks', data, env);
+      return true;
+    }
+    if (action === 'print-academic-report' || action === 'print-mock-report' || action === 'print-mock-results') {
+      window.print();
+      return true;
+    }
     if (action === 'edit-term') {
-      openTerm(env.data.terms.find((term) => term.id === Number(target.dataset.id)), env);
+      openTerm(data.terms.find((term) => term.id === Number(target.dataset.id)));
       return true;
     }
     if (action === 'edit-subject') {
-      openSubject(env.data.subjects.find((subject) => subject.id === Number(target.dataset.id)), env);
+      openSubject(data.subjects.find((subject) => subject.id === Number(target.dataset.id)));
       return true;
     }
     return false;
   }
 
-  window.NineAsPortals.academics = Object.freeze({ render, submit, click });
+  function change(event, env) {
+    const input = event.target.closest('[name="className"]');
+    if (!input || !input.form) return;
+    const form = input.form;
+    if (form.dataset.form === 'academic-record-sheet' && !form.dataset.id) {
+      const subjects = subjectsForClass(env.data, input.value);
+      const students = env.data.students.filter((student) => student.status === 'Active' && student.class_name === input.value);
+      if (!subjects.length || !students.length) {
+        input.value = form.dataset.classSelected;
+        return;
+      }
+      const oldGroups = [...form.querySelectorAll('[data-entry-student]')];
+      const hasData = oldGroups.some((group) => [...group.querySelectorAll('[data-mark-field], [name$="-attendance"], [name$="-promoted"], [name$="-remarks"]')]
+        .some((field) => field.value !== ''));
+      if (hasData && !window.confirm('Changing the class replaces the displayed student entry rows. Continue?')) {
+        input.value = form.dataset.classSelected;
+        return;
+      }
+      const year = form.elements.schoolYear.value;
+      const term = form.elements.term.value;
+      const daysInSession = form.elements.daysInSession.value;
+      const vacationDate = form.elements.vacationDate.value;
+      const nextTermBegins = form.elements.nextTermBegins.value;
+      const status = form.elements.status.value;
+      openRecordForm(env.data, env, null, input.value);
+      const modalForm = document.querySelector('#modal-root form[data-form="academic-record-sheet"]');
+      if (modalForm) {
+        modalForm.elements.schoolYear.value = year;
+        modalForm.elements.term.value = term;
+        modalForm.elements.daysInSession.value = daysInSession;
+        modalForm.elements.vacationDate.value = vacationDate;
+        modalForm.elements.nextTermBegins.value = nextTermBegins;
+        modalForm.elements.status.value = status;
+      }
+      return;
+    }
+    if (form.dataset.form === 'mock-records' && !form.dataset.id) {
+      const students = env.data.students.filter((student) => student.status === 'Active' && student.class_name === input.value);
+      if (!students.length) {
+        input.value = form.dataset.classSelected;
+        return;
+      }
+      const year = form.elements.academicYear.value;
+      const term = form.elements.term.value;
+      const mockNumber = form.elements.mockNumber.value;
+      const customName = form.elements.customName.value;
+      const hasData = [...form.querySelectorAll('[data-mark-field], [data-student-remarks]')]
+        .some((field) => field.value !== '');
+      if (hasData && !window.confirm('Changing the class replaces the displayed student entry rows. Continue?')) {
+        input.value = form.dataset.classSelected;
+        return;
+      }
+      const published = form.elements.published.checked;
+      openMockForm(env.data, null, input.value);
+      const mockForm = document.querySelector('#modal-root form[data-form="mock-records"]');
+      if (mockForm) {
+        mockForm.elements.academicYear.value = year;
+        mockForm.elements.term.value = term;
+        mockForm.elements.mockNumber.value = mockNumber;
+        mockForm.elements.customName.value = customName;
+        mockForm.elements.customName.disabled = mockNumber !== 'custom';
+        mockForm.elements.customName.required = mockNumber === 'custom';
+        mockForm.elements.published.checked = published;
+      }
+    }
+  }
+
+  function changeMockNumber(event) {
+    const selector = event.target.closest('select[name="mockNumber"]');
+    if (!selector) return;
+    const custom = selector.form.elements.customName;
+    custom.required = selector.value === 'custom';
+    custom.disabled = selector.value !== 'custom';
+  }
+
+  window.NineAsPortals.academics = Object.freeze({ render, submit, click, change, changeMockNumber });
 })();
