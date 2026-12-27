@@ -41,6 +41,29 @@ test('default school classes are added without removing an existing custom class
   db.close();
 });
 
+test('student query schema upgrades an existing database additively', () => {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE students (
+    id INTEGER PRIMARY KEY,
+    student_no TEXT NOT NULL UNIQUE,
+    first_name TEXT NOT NULL,
+    last_name TEXT NOT NULL,
+    class_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive'))
+  )`);
+  db.prepare(`INSERT INTO students (student_no, first_name, last_name, class_name)
+    VALUES ('9AS-2025-00001', 'Ama', 'Owusu', 'Basic 3')`).run();
+  initializeDatabase(db);
+
+  const columns = new Set(db.prepare('PRAGMA table_info(students)').all().map((column) => column.name));
+  assert.ok(columns.has('completed_at'));
+  assert.ok(columns.has('deleted_at'));
+  assert.equal(db.prepare('SELECT student_no FROM students').get().student_no, '9AS-2025-00001');
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'student_saved_queries'").get().name,
+    'student_saved_queries');
+  db.close();
+});
+
 test('first-run setup creates one super administrator and prevents a second bootstrap', () => {
   const db = initializeDatabase(new Database(':memory:'));
   assert.deepEqual(store.getBootstrapStatus(db), { needsSetup: true, schoolName: '', logos: [] });
@@ -211,6 +234,71 @@ test('student edits can change status and remove an existing photo', () => {
   assert.equal(updated.status, 'Inactive');
   assert.equal(updated.photo_data, null);
   assert.equal(updated.photo_mime_type, '');
+  db.close();
+});
+
+test('student query results include Complete, archive, gender filters, exports, and status totals', () => {
+  const { db } = createStore();
+  const active = store.saveStudent(db, {
+    firstName: 'Ama', lastName: 'Owusu', className: 'Basic 3', gender: 'Female',
+    guardianPhone: '0240000000', schoolYear: '2026/2027'
+  });
+  const complete = store.saveStudent(db, {
+    firstName: 'Esi', lastName: 'Mensah', className: 'Basic 4', gender: 'Non-binary',
+    schoolYear: '2026/2027'
+  });
+  const inactive = store.saveStudent(db, {
+    firstName: 'Yaw', lastName: 'Boateng', className: 'JHS 1', gender: 'Male'
+  });
+  const archived = store.saveStudent(db, {
+    firstName: 'Kojo', lastName: 'Asare', className: 'Basic 2', gender: 'Female'
+  });
+  store.setStudentStatus(db, { id: complete.id, status: 'Complete' });
+  store.setStudentStatus(db, { id: inactive.id, status: 'Inactive' });
+  store.setStudentDeleted(db, { id: archived.id, deleted: true });
+
+  assert.equal(store.listStudents(db).find((student) => student.id === complete.id).status, 'Complete');
+  assert.deepEqual(store.listActiveStudents(db).map((student) => student.id), [active.id]);
+  const results = store.getStudentQueryResults(db, {
+    statusFilter: 'Complete', genderFilter: 'Other'
+  });
+  assert.deepEqual(results.map((student) => student.id), [complete.id]);
+  assert.deepEqual(store.getStudentQueryExportData(db, {
+    columns: ['studentId', 'status'], statusFilter: 'Complete'
+  }), {
+    headers: ['Student ID', 'Status'],
+    rows: [[complete.student_no, 'Complete']]
+  });
+
+  const statistics = store.getStudentStatistics(db);
+  assert.deepEqual(statistics.counts, {
+    Active: 1, Inactive: 1, Complete: 1, GrandTotal: 3, Archived: 1
+  });
+  store.setStudentStatus(db, { id: complete.id, status: 'Active' });
+  assert.equal(store.listStudents(db).find((student) => student.id === complete.id).status, 'Active');
+  db.close();
+});
+
+test('student saved queries are visible and deletable only within their sharing scope', () => {
+  const { db, admin } = createStore();
+  const staff = store.createUser(db, admin, {
+    name: 'Student Clerk',
+    email: 'students@example.com',
+    password: 'another safe password',
+    permissions: ['students']
+  });
+  const config = { columns: ['studentId', 'studentName'], statusFilter: 'Complete' };
+  const shared = store.saveStudentQuery(db, admin, { name: 'Completed learners', config });
+  const privateQuery = store.saveStudentQuery(db, staff, { name: 'My completed learners', config });
+
+  assert.equal(shared.visibility, 'shared');
+  assert.equal(privateQuery.visibility, 'private');
+  assert.deepEqual(store.listStudentSavedQueries(db, staff).map((query) => query.id), [shared.id, privateQuery.id]);
+  assert.deepEqual(store.listStudentSavedQueries(db, admin).map((query) => query.id), [shared.id]);
+  assert.throws(() => store.deleteStudentQuery(db, staff, { id: shared.id }), /permission to delete/);
+  store.deleteStudentQuery(db, staff, { id: privateQuery.id });
+  store.deleteStudentQuery(db, admin, { id: shared.id });
+  assert.deepEqual(store.listStudentSavedQueries(db, admin), []);
   db.close();
 });
 

@@ -28,6 +28,8 @@ const mutatingChannels = new Set([
   'students:save',
   'students:set-status',
   'students:set-deleted',
+  'students:save-query',
+  'students:delete-query',
   'academics:save-term',
   'academics:save-subject',
   'academics:save-record',
@@ -84,9 +86,9 @@ function requirePortal(event, portal) {
   return user;
 }
 
-function requireSuperAdmin(event) {
+function requireSuperAdmin(event, purpose = 'This Admissions administration tool') {
   const user = currentUser(event);
-  if (user.role !== 'super_admin') throw new Error('This Admissions administration tool is restricted to the Super Admin.');
+  if (user.role !== 'super_admin') throw new Error(`${purpose} is restricted to the Super Admin.`);
   return user;
 }
 
@@ -251,8 +253,13 @@ function registerHandlers() {
   });
 
   register('students:list', (event) => {
-    requirePortal(event, 'students');
-    return { students: store.listStudents(db), classes: store.getSchoolSetupData(db).classes };
+    const actor = requirePortal(event, 'students');
+    return {
+      students: store.listStudents(db),
+      classes: store.getSchoolSetupData(db).classes,
+      savedQueries: store.listStudentSavedQueries(db, actor),
+      statistics: actor.role === 'super_admin' ? store.getStudentStatistics(db) : null
+    };
   });
   register('students:save', (event, input) => {
     requirePortal(event, 'students');
@@ -265,6 +272,74 @@ function registerHandlers() {
   register('students:set-deleted', (event, input) => {
     requirePortal(event, 'students');
     return store.setStudentDeleted(db, input);
+  });
+  register('students:save-query', (event, input) => {
+    const actor = requirePortal(event, 'students');
+    return store.saveStudentQuery(db, actor, input);
+  });
+  register('students:delete-query', (event, input) => {
+    const actor = requirePortal(event, 'students');
+    return store.deleteStudentQuery(db, actor, input);
+  });
+  register('students:export-query', async (event, input) => {
+    requirePortal(event, 'students');
+    const { headers, rows } = store.getStudentQueryExportData(db, input);
+    if (!rows.length) throw new Error('There are no student records to export for this query.');
+    const csvCell = (value) => {
+      let text = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const content = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Export student query',
+      defaultPath: `9as-student-query-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.writeFile(result.filePath, `\uFEFF${content}\r\n`, { encoding: 'utf8', mode: 0o600 });
+    return { filePath: result.filePath, count: rows.length };
+  });
+  register('students:export-stats', async (event) => {
+    requireSuperAdmin(event, 'Student statistics export');
+    const stats = store.getStudentStatistics(db);
+    const rows = [
+      ['Summary', 'Value'],
+      ['Total Active Students', stats.counts.Active],
+      ['Total Inactive Students', stats.counts.Inactive],
+      ['Total Complete Students', stats.counts.Complete],
+      ['Grand Total', stats.counts.GrandTotal],
+      ['Archived Records', stats.counts.Archived]
+    ];
+    for (const status of ['Active', 'Inactive', 'Complete']) {
+      const { rows: classRows, totals } = stats.summaries[status];
+      rows.push([], [`${status} Students Statistics`], ['Class', 'Male', 'Female', 'Other / unrecorded', 'Total']);
+      rows.push(...classRows.map((row) => [
+        row.className, row.male, row.female, row.other + row.unspecified, row.total
+      ]));
+      rows.push(['Total', totals.male, totals.female, totals.other + totals.unspecified, totals.total]);
+    }
+    rows.push([], ['Grand Total by gender'], [
+      'Male', 'Female', 'Other / unrecorded', 'Total'
+    ], [
+      stats.grandGenderTotals.male, stats.grandGenderTotals.female,
+      stats.grandGenderTotals.other + stats.grandGenderTotals.unspecified,
+      stats.grandGenderTotals.total
+    ]);
+    const csvCell = (value) => {
+      let text = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const content = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Export student statistics',
+      defaultPath: `9as-student-statistics-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.writeFile(result.filePath, `\uFEFF${content}\r\n`, { encoding: 'utf8', mode: 0o600 });
+    return { filePath: result.filePath };
   });
 
   register('academics:get', (event) => {

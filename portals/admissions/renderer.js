@@ -343,7 +343,7 @@
         <input type="hidden" name="id" value="${student?.id || ''}">
         <input type="hidden" name="studentNo" value="${ui.escape(student?.student_no || '')}">
         ${formFields(env.data, student || {})}
-        ${student ? ui.selectField('Student status', 'status', ['Active', 'Inactive'], student.status) : ''}
+        ${student ? ui.selectField('Student status', 'status', ['Active', 'Inactive', 'Complete'], student.status) : ''}
         <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
           <button class="button" type="submit">${student ? 'Save changes' : 'Add student'}</button></div>
       </form>`, true);

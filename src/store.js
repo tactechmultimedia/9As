@@ -2,6 +2,22 @@ const crypto = require('node:crypto');
 
 const PORTALS = ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STUDENT_QUERY_COLUMNS = Object.freeze([
+  { id: 'studentId', label: 'Student ID' },
+  { id: 'studentName', label: 'Full Name' },
+  { id: 'gender', label: 'Gender' },
+  { id: 'dob', label: 'Date of Birth' },
+  { id: 'class', label: 'Class' },
+  { id: 'year', label: 'Year' },
+  { id: 'status', label: 'Status' },
+  { id: 'admissionDate', label: 'Admission Date' },
+  { id: 'motherName', label: "Mother's Name" },
+  { id: 'motherContact', label: "Mother's Contact" },
+  { id: 'fatherName', label: "Father's Name" },
+  { id: 'fatherContact', label: "Father's Contact" },
+  { id: 'guardian', label: 'Guardian' },
+  { id: 'parentEmail', label: 'Parent Email' }
+]);
 
 class AppError extends Error {}
 
@@ -553,23 +569,242 @@ function setAdmissionStatus(db, input = {}) {
   return save();
 }
 
+function studentRecord(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    status: row.deleted_at ? 'Archived' : row.completed_at ? 'Complete' : row.status,
+    photo: imageDataUrl(row)
+  };
+}
+
+function studentQueryValues(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Student query is invalid.');
+  const columns = Array.isArray(input.columns)
+    ? [...new Set(input.columns)]
+    : STUDENT_QUERY_COLUMNS.map((column) => column.id);
+  if (columns.length === 0 || columns.some((id) => !STUDENT_QUERY_COLUMNS.some((column) => column.id === id))) {
+    fail('Select at least one valid student query column.');
+  }
+  const classFilter = optionalText(input.classFilter, 'Class filter', 160);
+  const statusFilter = optionalText(input.statusFilter, 'Status filter', 20);
+  if (statusFilter && !['All', 'Active', 'Inactive', 'Complete', 'Archived'].includes(statusFilter)) {
+    fail('Student status filter is invalid.');
+  }
+  const genderFilter = optionalText(input.genderFilter, 'Gender filter', 40);
+  if (genderFilter && !['Male', 'Female', 'Other', 'Not specified'].includes(genderFilter)) {
+    fail('Student gender filter is invalid.');
+  }
+  const sortColumn = input.sortColumn || 'studentName';
+  if (!STUDENT_QUERY_COLUMNS.some((column) => column.id === sortColumn)) fail('Student query sort column is invalid.');
+  const sortDirection = input.sortDirection || 'asc';
+  if (!['asc', 'desc'].includes(sortDirection)) fail('Student query sort direction is invalid.');
+  const pageSize = input.pageSize === undefined ? 20 : Number(input.pageSize);
+  if (![10, 20, 50, 100].includes(pageSize)) fail('Student query page size is invalid.');
+  return {
+    columns,
+    classFilter,
+    statusFilter,
+    yearFilter: optionalText(input.yearFilter, 'Year filter', 20),
+    genderFilter,
+    searchTerm: optionalText(input.searchTerm, 'Search term', 160),
+    reportTitle: optionalText(input.reportTitle, 'Report title', 160),
+    sortColumn,
+    sortDirection,
+    pageSize
+  };
+}
+
+function studentQueryColumnValue(student, columnId) {
+  const values = {
+    studentId: student.student_no,
+    studentName: [student.first_name, student.other_names, student.last_name].filter(Boolean).join(' '),
+    gender: student.gender || 'Not specified',
+    dob: student.date_of_birth,
+    class: student.class_name,
+    year: student.school_year,
+    status: student.status,
+    admissionDate: student.admission_date,
+    motherName: student.mother_name,
+    motherContact: student.mother_phone,
+    fatherName: student.father_name,
+    fatherContact: student.father_phone,
+    guardian: student.guardian_name,
+    parentEmail: student.parent_email
+  };
+  return values[columnId] ?? '';
+}
+
+function getStudentQueryResults(db, input = {}) {
+  const query = studentQueryValues(input);
+  const search = query.searchTerm.toLocaleLowerCase();
+  return listStudents(db).filter((student) => {
+    const status = student.status;
+    if (query.statusFilter === 'Archived') {
+      if (status !== 'Archived') return false;
+    } else {
+      if (status === 'Archived') return false;
+      if (query.statusFilter && query.statusFilter !== 'All' && status !== query.statusFilter) return false;
+    }
+    if (query.classFilter && student.class_name !== query.classFilter) return false;
+    if (query.yearFilter && student.school_year !== query.yearFilter) return false;
+    if (query.genderFilter) {
+      const gender = String(student.gender || '').trim().toLocaleLowerCase();
+      if (query.genderFilter === 'Not specified') {
+        if (gender) return false;
+      } else if (query.genderFilter === 'Other') {
+        if (!gender || gender === 'male' || gender === 'female') return false;
+      } else if (gender !== query.genderFilter.toLocaleLowerCase()) {
+        return false;
+      }
+    }
+    if (search) {
+      const searchable = [
+        ...STUDENT_QUERY_COLUMNS.map((column) => studentQueryColumnValue(student, column.id)),
+        student.mother_residence,
+        student.father_residence,
+        student.guardian_phone,
+        student.address,
+        student.deleted_at
+      ].filter(Boolean).join(' ').toLocaleLowerCase();
+      if (!searchable.includes(search)) return false;
+    }
+    return true;
+  }).sort((left, right) => {
+    const leftValue = String(studentQueryColumnValue(left, query.sortColumn) || '').toLocaleLowerCase();
+    const rightValue = String(studentQueryColumnValue(right, query.sortColumn) || '').toLocaleLowerCase();
+    return leftValue.localeCompare(rightValue, undefined, { numeric: true }) * (query.sortDirection === 'asc' ? 1 : -1);
+  });
+}
+
+function getStudentQueryExportData(db, input = {}) {
+  const query = studentQueryValues(input);
+  const rows = getStudentQueryResults(db, query);
+  const columnLabels = new Map(STUDENT_QUERY_COLUMNS.map((column) => [column.id, column.label]));
+  return {
+    headers: query.columns.map((column) => columnLabels.get(column)),
+    rows: rows.map((student) => query.columns.map((column) => studentQueryColumnValue(student, column)))
+  };
+}
+
+function getStudentStatistics(db) {
+  const students = listStudents(db);
+  const currentStudents = students.filter((student) => student.status !== 'Archived');
+  const classes = [...new Set([
+    ...listSchoolClasses(db),
+    ...currentStudents.map((student) => student.class_name).filter(Boolean)
+  ])];
+  const categories = ['Active', 'Inactive', 'Complete'];
+  const summaries = {};
+  const counts = {};
+
+  for (const status of categories) {
+    const categoryStudents = currentStudents.filter((student) => student.status === status);
+    const classRows = new Map(classes.map((className) => [className, {
+      className, male: 0, female: 0, other: 0, unspecified: 0, total: 0
+    }]));
+    for (const student of categoryStudents) {
+      if (!classRows.has(student.class_name)) {
+        classRows.set(student.class_name, {
+          className: student.class_name, male: 0, female: 0, other: 0, unspecified: 0, total: 0
+        });
+      }
+      const row = classRows.get(student.class_name);
+      const gender = String(student.gender || '').trim().toLocaleLowerCase();
+      if (gender === 'male') row.male += 1;
+      else if (gender === 'female') row.female += 1;
+      else if (gender) row.other += 1;
+      else row.unspecified += 1;
+      row.total += 1;
+    }
+    const rows = [...classRows.values()].filter((row) => row.total > 0);
+    const totals = rows.reduce((total, row) => ({
+      male: total.male + row.male,
+      female: total.female + row.female,
+      other: total.other + row.other,
+      unspecified: total.unspecified + row.unspecified,
+      total: total.total + row.total
+    }), { male: 0, female: 0, other: 0, unspecified: 0, total: 0 });
+    summaries[status] = { rows, totals };
+    counts[status] = categoryStudents.length;
+  }
+
+  const grandTotal = categories.reduce((total, status) => total + counts[status], 0);
+  const grandGenderTotals = categories.reduce((total, status) => ({
+    male: total.male + summaries[status].totals.male,
+    female: total.female + summaries[status].totals.female,
+    other: total.other + summaries[status].totals.other,
+    unspecified: total.unspecified + summaries[status].totals.unspecified,
+    total: total.total + summaries[status].totals.total
+  }), { male: 0, female: 0, other: 0, unspecified: 0, total: 0 });
+
+  return {
+    counts: { ...counts, GrandTotal: grandTotal, Archived: students.length - currentStudents.length },
+    summaries,
+    grandGenderTotals
+  };
+}
+
+function listStudentSavedQueries(db, actor) {
+  if (!actor || !Number.isSafeInteger(actor.id)) fail('Query owner is invalid.');
+  return db.prepare(`
+    SELECT id, user_id, visibility, name, query_json, created_at, updated_at
+    FROM student_saved_queries
+    WHERE visibility = 'shared' OR user_id = ?
+    ORDER BY visibility = 'shared' DESC, updated_at DESC, id DESC
+  `).all(actor.id).map((row) => ({
+    id: row.id,
+    userId: row.user_id,
+    visibility: row.visibility,
+    name: row.name,
+    config: JSON.parse(row.query_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function saveStudentQuery(db, actor, input = {}) {
+  if (!actor || !Number.isSafeInteger(actor.id)) fail('Query owner is invalid.');
+  const name = requiredText(input.name, 'Saved query name', 80);
+  const config = studentQueryValues(input.config);
+  const visibility = ['super_admin', 'administrator'].includes(actor.role) ? 'shared' : 'private';
+  const result = db.prepare(`
+    INSERT INTO student_saved_queries (user_id, visibility, name, query_json)
+    VALUES (?, ?, ?, ?)
+  `).run(actor.id, visibility, name, JSON.stringify(config));
+  return listStudentSavedQueries(db, actor).find((query) => query.id === Number(result.lastInsertRowid));
+}
+
+function deleteStudentQuery(db, actor, input = {}) {
+  if (!actor || !Number.isSafeInteger(actor.id)) fail('Query owner is invalid.');
+  const id = positiveId(input.id, 'Saved query');
+  const query = db.prepare('SELECT user_id, visibility FROM student_saved_queries WHERE id = ?').get(id);
+  if (!query) fail('Saved query was not found.');
+  const canDelete = query.visibility === 'shared'
+    ? ['super_admin', 'administrator'].includes(actor.role)
+    : query.user_id === actor.id;
+  if (!canDelete) fail('You do not have permission to delete this saved query.');
+  db.prepare('DELETE FROM student_saved_queries WHERE id = ?').run(id);
+  return { id };
+}
+
 function listStudents(db) {
   return db.prepare('SELECT * FROM students ORDER BY deleted_at IS NOT NULL, last_name COLLATE NOCASE, first_name COLLATE NOCASE').all()
-    .map((row) => ({ ...row, photo: imageDataUrl(row) }));
+    .map(studentRecord);
 }
 
 function listActiveStudents(db) {
   return db.prepare(`
-    SELECT * FROM students WHERE deleted_at IS NULL
+    SELECT * FROM students WHERE deleted_at IS NULL AND completed_at IS NULL AND status = 'Active'
     ORDER BY last_name COLLATE NOCASE, first_name COLLATE NOCASE
-  `).all().map((row) => ({ ...row, photo: imageDataUrl(row) }));
+  `).all().map(studentRecord);
 }
 
 function listArchivedStudents(db) {
   return db.prepare(`
     SELECT * FROM students WHERE deleted_at IS NOT NULL
     ORDER BY deleted_at DESC, last_name COLLATE NOCASE, first_name COLLATE NOCASE
-  `).all().map((row) => ({ ...row, photo: imageDataUrl(row) }));
+  `).all().map(studentRecord);
 }
 
 function countArchivedStudents(db) {
@@ -579,7 +814,7 @@ function countArchivedStudents(db) {
 function studentValues(input) {
   const photo = input.photo ? validateImage(input.photo, 'Student photo') : null;
   const status = input.status === undefined ? null : input.status;
-  if (status !== null && !['Active', 'Inactive'].includes(status)) fail('Student status is invalid.');
+  if (status !== null && !['Active', 'Inactive', 'Complete'].includes(status)) fail('Student status is invalid.');
   return {
     studentNo: optionalText(input.studentNo, 'Student number', 40),
     firstName: personName(input.firstName, 'First name'),
@@ -620,7 +855,9 @@ function saveStudent(db, input = {}) {
         mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
         father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
         parent_email = @parentEmail, address = @address,
-        status = COALESCE(@status, status),
+        status = CASE WHEN @status = 'Complete' THEN 'Inactive' ELSE COALESCE(@status, status) END,
+        completed_at = CASE WHEN @status = 'Complete' THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
+          WHEN @status IS NOT NULL THEN NULL ELSE completed_at END,
         photo_mime_type = CASE WHEN @photoCleared THEN '' WHEN @photoData IS NOT NULL THEN @photoMimeType ELSE photo_mime_type END,
         photo_data = CASE WHEN @photoCleared THEN NULL WHEN @photoData IS NOT NULL THEN @photoData ELSE photo_data END,
         updated_at = CURRENT_TIMESTAMP
@@ -633,7 +870,7 @@ function saveStudent(db, input = {}) {
       id
     });
     if (result.changes === 0) fail('Student was not found.');
-    return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    return studentRecord(db.prepare('SELECT * FROM students WHERE id = ?').get(id));
   }
 
   const create = db.transaction(() => {
@@ -642,11 +879,13 @@ function saveStudent(db, input = {}) {
         student_no, first_name, last_name, other_names, gender, date_of_birth,
         class_name, school_year, admission_date, guardian_name, guardian_phone,
         mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
-        parent_email, address, photo_mime_type, photo_data
+        parent_email, address, photo_mime_type, photo_data, status, completed_at
       ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
         @className, @schoolYear, @admissionDate, @guardianName, @guardianPhone,
         @motherName, @motherPhone, @motherResidence, @fatherName, @fatherPhone, @fatherResidence,
-        @parentEmail, @address, @photoMimeType, @photoData)
+        @parentEmail, @address, @photoMimeType, @photoData,
+        CASE WHEN @status = 'Complete' THEN 'Inactive' ELSE COALESCE(@status, 'Active') END,
+        CASE WHEN @status = 'Complete' THEN CURRENT_TIMESTAMP ELSE NULL END)
     `).run({
       ...values,
       photoMimeType: values.photo?.mimeType || '',
@@ -657,16 +896,21 @@ function saveStudent(db, input = {}) {
     db.prepare('UPDATE students SET student_no = ? WHERE id = ?').run(studentNo, id);
     return id;
   });
-  return db.prepare('SELECT * FROM students WHERE id = ?').get(create());
+  return studentRecord(db.prepare('SELECT * FROM students WHERE id = ?').get(create()));
 }
 
 function setStudentStatus(db, input = {}) {
   const id = positiveId(input.id, 'Student');
-  if (!['Active', 'Inactive'].includes(input.status)) fail('Student status is invalid.');
-  const result = db.prepare('UPDATE students SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-    .run(input.status, id);
+  if (!['Active', 'Inactive', 'Complete'].includes(input.status)) fail('Student status is invalid.');
+  const result = db.prepare(`
+    UPDATE students SET
+      status = CASE WHEN ? = 'Complete' THEN 'Inactive' ELSE ? END,
+      completed_at = CASE WHEN ? = 'Complete' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(input.status, input.status, input.status, id);
   if (result.changes === 0) fail('Student was not found.');
-  return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+  return studentRecord(db.prepare('SELECT * FROM students WHERE id = ?').get(id));
 }
 
 function setStudentDeleted(db, input = {}) {
@@ -676,7 +920,7 @@ function setStudentDeleted(db, input = {}) {
     UPDATE students SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `).run(input.deleted ? new Date().toISOString() : null, id);
   if (result.changes === 0) fail('Student was not found.');
-  return db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+  return studentRecord(db.prepare('SELECT * FROM students WHERE id = ?').get(id));
 }
 
 function importStudents(db, input = {}) {
@@ -1252,6 +1496,9 @@ module.exports = {
   getSchoolBranding,
   getSchoolProfile,
   getSchoolSetupData,
+  getStudentQueryExportData,
+  getStudentQueryResults,
+  getStudentStatistics,
   getTutorBook,
   getTutorPortal,
   getUserById,
@@ -1260,6 +1507,7 @@ module.exports = {
   listActiveStudents,
   listArchivedStudents,
   listStudents,
+  listStudentSavedQueries,
   countArchivedStudents,
   listUsers,
   publicUser,
@@ -1271,6 +1519,7 @@ module.exports = {
   recordAdmissionAudit,
   saveSchoolClass,
   saveStudent,
+  saveStudentQuery,
   saveSubject,
   saveTerm,
   saveTutorScore,
@@ -1278,6 +1527,7 @@ module.exports = {
   setSchoolLogos,
   setStudentDeleted,
   setStudentStatus,
+  deleteStudentQuery,
   setTutorBookStatus,
   createTutorBook,
   updateSchoolName,

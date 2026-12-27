@@ -66,6 +66,16 @@ function initializeDatabase(db) {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS student_saved_queries (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      visibility TEXT NOT NULL CHECK (visibility IN ('shared', 'private')),
+      name TEXT NOT NULL,
+      query_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS admissions (
       id INTEGER PRIMARY KEY,
       application_no TEXT NOT NULL UNIQUE,
@@ -110,6 +120,7 @@ function initializeDatabase(db) {
       photo_mime_type TEXT NOT NULL DEFAULT '',
       photo_data BLOB,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      completed_at TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -208,6 +219,8 @@ function initializeDatabase(db) {
 
     CREATE INDEX IF NOT EXISTS idx_admissions_status ON admissions(status);
     CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_name);
+    CREATE INDEX IF NOT EXISTS idx_student_saved_queries_scope
+      ON student_saved_queries(visibility, user_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admissions_audit_created ON admissions_audit(created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
     CREATE INDEX IF NOT EXISTS idx_fee_invoices_student ON fee_invoices(student_id);
@@ -245,7 +258,8 @@ function initializeDatabase(db) {
     ['parent_email', "TEXT NOT NULL DEFAULT ''"],
     ['photo_mime_type', "TEXT NOT NULL DEFAULT ''"],
     ['photo_data', 'BLOB'],
-    ['deleted_at', 'TEXT']
+    ['deleted_at', 'TEXT'],
+    ['completed_at', 'TEXT']
   ]) addColumn('students', name, definition);
   addColumn('payments', 'receipt_no', 'TEXT');
   addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");

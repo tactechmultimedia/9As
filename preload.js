@@ -36,7 +36,11 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
     list: invoke('students:list'),
     save: invoke('students:save'),
     setStatus: invoke('students:set-status'),
-    setDeleted: invoke('students:set-deleted')
+    setDeleted: invoke('students:set-deleted'),
+    saveQuery: invoke('students:save-query'),
+    deleteQuery: invoke('students:delete-query'),
+    exportQuery: invoke('students:export-query'),
+    exportStats: invoke('students:export-stats')
   }),
   academics: Object.freeze({
     get: invoke('academics:get'),

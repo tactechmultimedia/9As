@@ -39,8 +39,13 @@
 
 @media print {
   body * { visibility: hidden !important; }
-  #receipt-print, #receipt-print *, #bill-print, #bill-print * { visibility: visible !important; }
-  #receipt-print, #bill-print { position: absolute; inset: 0; max-width: none; border: 0; }
+  #receipt-print, #receipt-print *, #bill-print, #bill-print *,
+  #student-query-print, #student-query-print *, #student-statistics-print, #student-statistics-print * {
+    visibility: visible !important;
+  }
+  #receipt-print, #bill-print, #student-query-print, #student-statistics-print {
+    position: absolute; inset: 0; max-width: none; border: 0;
+  }
   .modal-backdrop { position: static; display: block; padding: 0; background: none; }
   .modal-card, .modal-content { max-height: none; overflow: visible; border: 0; box-shadow: none; }
   .modal-head, .form-actions { display: none !important; }

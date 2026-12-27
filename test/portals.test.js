@@ -47,7 +47,7 @@ test('each isolated portal renderer produces its own page and local workflow', (
   };
   const examples = {
     admissions: 'New application',
-    students: 'Student register',
+    students: 'Query Builder',
     academics: 'Academic records',
     finance: 'Payments and receipts',
     tutors: 'Create a book',
@@ -58,6 +58,47 @@ test('each isolated portal renderer produces its own page and local workflow', (
     const markup = portals[portalName].render(environment.data, environment);
     assert.match(markup, new RegExp(expectedContent, 'i'), `${portalName} page renders its own content`);
   }
+});
+
+test('Students renders query controls and restricts statistics to the Super Admin', async () => {
+  const students = loadPortals().students;
+  const statistics = {
+    counts: { Active: 0, Inactive: 0, Complete: 0, GrandTotal: 0, Archived: 0 },
+    summaries: Object.fromEntries(['Active', 'Inactive', 'Complete'].map((status) => [status, {
+      rows: [], totals: { male: 0, female: 0, other: 0, unspecified: 0, total: 0 }
+    }])),
+    grandGenderTotals: { male: 0, female: 0, other: 0, unspecified: 0, total: 0 }
+  };
+  const data = {
+    students: [{
+      id: 1, student_no: '9AS-2026-00001', first_name: 'Ama', last_name: 'Owusu',
+      gender: 'Female', class_name: 'Basic 3', school_year: '2026/2027', status: 'Complete'
+    }],
+    classes: ['Basic 3'],
+    savedQueries: [],
+    statistics
+  };
+  const superAdmin = { user: { id: 1, role: 'super_admin' }, data, schoolName: 'Sample School', render() {} };
+  const markup = students.render(data, superAdmin);
+  assert.match(markup, /Select columns to display/);
+  assert.match(markup, /Student Stats/);
+  assert.match(markup, /Complete/);
+  assert.match(markup, /Select all/);
+
+  await students.click('toggle-all-columns', { dataset: {} }, superAdmin);
+  assert.match(students.render(data, superAdmin), /Restore default columns/);
+
+  const staff = {
+    ...superAdmin,
+    user: { id: 2, role: 'staff' },
+    data: { ...data, statistics: null }
+  };
+  await assert.rejects(students.click('student-statistics', { dataset: {} }, {
+    ...superAdmin, user: { id: 2, role: 'staff' }
+  }), /restricted to the Super Admin/);
+  await students.click('student-statistics', { dataset: {} }, superAdmin);
+  assert.match(students.render(data, superAdmin), /Grand Total Summary/);
+  assert.match(students.render(staff.data, staff), /Students · Query Builder/);
 });
 
 test('Admissions contains isolated directory, reporting, recovery, import, audit, backup, and settings views', async () => {
