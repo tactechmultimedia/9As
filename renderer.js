@@ -51,7 +51,52 @@ function readFormValues(form) {
 async function readImage(file) {
   if (!file) return null;
   if (file.size > 2 * 1024 * 1024) throw new Error('Images must be smaller than 2 MB.');
-  return { name: file.name, data: new Uint8Array(await file.arrayBuffer()) };
+  if (file.type !== 'image/svg+xml' && !file.name.toLowerCase().endsWith('.svg')) {
+    return { name: file.name, data: new Uint8Array(await file.arrayBuffer()) };
+  }
+  const source = await file.text();
+  if (/<!DOCTYPE/i.test(source)) throw new Error('SVG images with document declarations are not supported.');
+  const documentNode = new DOMParser().parseFromString(source, 'image/svg+xml');
+  const svg = documentNode.documentElement;
+  if (svg.localName !== 'svg' || documentNode.querySelector('parsererror')) {
+    throw new Error('Choose a valid SVG image.');
+  }
+  documentNode.querySelectorAll(
+    'script, foreignObject, iframe, object, embed, style, use, animate, animateMotion, animateTransform, set'
+  ).forEach((node) => node.remove());
+  documentNode.querySelectorAll('*').forEach((node) => {
+    [...node.attributes].forEach((attribute) => {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim();
+      if (name.startsWith('on') || name === 'style'
+        || ((name === 'href' || name.endsWith(':href')) && !value.startsWith('#'))
+        || (/url\s*\(/i.test(value) && !/^url\(\s*['"]?#[-\w]+\s*['"]?\)$/i.test(value))) {
+        node.removeAttribute(attribute.name);
+      }
+    });
+  });
+  const viewBox = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  const widthAttribute = Number.parseFloat(svg.getAttribute('width'));
+  const heightAttribute = Number.parseFloat(svg.getAttribute('height'));
+  const sourceWidth = viewBox.length === 4 && Number.isFinite(viewBox[2]) && viewBox[2] > 0
+    ? viewBox[2] : Number.isFinite(widthAttribute) && widthAttribute > 0 ? widthAttribute : 1024;
+  const sourceHeight = viewBox.length === 4 && Number.isFinite(viewBox[3]) && viewBox[3] > 0
+    ? viewBox[3] : Number.isFinite(heightAttribute) && heightAttribute > 0 ? heightAttribute : 1024;
+  const scale = Math.min(1, 1200 / Math.max(sourceWidth, sourceHeight));
+  svg.setAttribute('width', String(Math.max(1, Math.round(sourceWidth * scale))));
+  svg.setAttribute('height', String(Math.max(1, Math.round(sourceHeight * scale))));
+  const svgBlob = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+  const bitmap = await createImageBitmap(svgBlob);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.min(1200, Math.max(1, bitmap.width));
+  canvas.height = Math.min(1200, Math.max(1, bitmap.height));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const rasterized = await new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not convert the SVG image.')), 'image/webp');
+  });
+  if (rasterized.size > 2 * 1024 * 1024) throw new Error('The converted image is too large; choose a simpler SVG.');
+  return { name: file.name.replace(/\.svg$/i, '.webp'), data: new Uint8Array(await rasterized.arrayBuffer()) };
 }
 
 function savedLoginEmail() {
@@ -78,14 +123,66 @@ const portalEnvironment = {
 function showAuth(needsSetup, defaultEmail = '') {
   appRoot.classList.add('is-hidden');
   authRoot.classList.remove('is-hidden');
-  const logosForm = needsSetup ? `<section class="setup-logos">
-    <h3>School logos</h3>
-    <p>Upload your school logo. A second logo is optional.</p>
+  const schoolLogoAccept = 'image/png,image/jpeg,image/webp,image/svg+xml,.svg';
+  const setupSchoolProfile = needsSetup ? `<section class="setup-profile-section">
+    <h3>Required school identity</h3>
     <div class="form-grid">
-      ${ui.imageField('First school logo', 'primaryLogo', '', { required: true })}
-      ${ui.imageField('Second school logo (optional)', 'secondaryLogo')}
-    </div><p class="logo-help">Use PNG, JPEG, or WebP images, up to 2 MB each.</p>
-  </section>` : '';
+      ${ui.textField('Official school name', 'schoolName', '', { required: true, full: true, maxLength: 160 })}
+      ${ui.imageField('Primary school crest / logo', 'primaryLogo', '', {
+        required: true, full: true, accept: schoolLogoAccept,
+        help: 'PNG, JPEG, WebP, or SVG; maximum 2 MB. SVG files are safely converted to WebP.'
+      })}
+      ${ui.textField('School motto / slogan', 'motto', '', { required: true, full: true, maxLength: 250 })}
+      ${ui.textField('School type / ownership', 'ownershipType', '', {
+        required: true, full: true, placeholder: 'For example: Public, Private, Mission', maxLength: 100
+      })}
+      ${ui.textField('School code / GES Registration ID', 'schoolCode', '', {
+        required: true, full: true, placeholder: 'Enter EMIS code or private registration number', maxLength: 80
+      })}
+      ${ui.imageField('Second school logo (optional)', 'secondaryLogo', '', {
+        full: true, accept: schoolLogoAccept,
+        help: 'Optional PNG, JPEG, WebP, or SVG; maximum 2 MB.'
+      })}
+    </div>
+  </section>
+  <details class="setup-optional-section">
+    <summary>Optional school details <span>These can be completed or edited later in Administrator settings.</span></summary>
+    <div class="form-grid">
+      ${ui.textField('Physical address', 'physicalAddress', '', { full: true, maxLength: 500 })}
+      ${ui.textField('GhanaPost GPS digital address', 'digitalAddress', '', { maxLength: 80 })}
+      ${ui.textField('Town / city', 'townCity', '', { maxLength: 100 })}
+      ${ui.textField('Region', 'region', '', { maxLength: 100 })}
+      ${ui.textField('Postal address', 'postalAddress', '', { full: true, maxLength: 250 })}
+      ${ui.textField('Circuit', 'circuit', '', { maxLength: 120 })}
+      ${ui.textField('District / municipal education office', 'district', '', { maxLength: 160 })}
+      ${ui.textField('Primary phone number', 'primaryPhone', '', { type: 'tel', maxLength: 40 })}
+      ${ui.textField('Second phone number', 'secondaryPhone', '', { type: 'tel', maxLength: 40 })}
+      ${ui.textField('WhatsApp number', 'whatsappNumber', '', { type: 'tel', maxLength: 40 })}
+      ${ui.textField('Official email address', 'officialEmail', '', { type: 'email', maxLength: 254 })}
+      ${ui.textField('School website', 'website', '', { type: 'url', maxLength: 254 })}
+      ${ui.textField('Headmaster / headmistress full name', 'headmasterName', '', { maxLength: 160 })}
+      <label class="setup-signature-toggle"><input type="checkbox" name="useHeadmasterSignature" data-toggle-target="setup-signature-fields">
+        Use a digital headmaster signature</label>
+      <div id="setup-signature-fields" class="full" hidden>
+        ${ui.imageField('Headmaster signature image', 'headmasterSignature', '', {
+          full: true, accept: schoolLogoAccept,
+          help: 'Optional PNG, JPEG, WebP, or SVG; maximum 2 MB.'
+        })}
+      </div>
+      ${ui.textField('Bursar / accountant full name', 'bursarName', '', { maxLength: 160 })}
+      ${ui.imageField('Official school stamp', 'officialStamp', '', {
+        full: true, accept: schoolLogoAccept,
+        help: 'Optional PNG, JPEG, WebP, or SVG; maximum 2 MB.'
+      })}
+      ${ui.textField('Bank account name', 'bankAccountName', '', { maxLength: 160 })}
+      ${ui.textField('Bank name', 'bankName', '', { maxLength: 120 })}
+      ${ui.textField('Bank branch', 'bankBranch', '', { maxLength: 120 })}
+      ${ui.textField('Bank account number', 'bankAccountNumber', '', { maxLength: 80 })}
+      ${ui.textField('Mobile Money number', 'momoNumber', '', { type: 'tel', maxLength: 40 })}
+      ${ui.textField('Mobile Money Merchant ID', 'merchantId', '', { maxLength: 100 })}
+      ${ui.textField('Tax / TIN number', 'tin', '', { maxLength: 80 })}
+    </div>
+  </details>` : '';
   const licenseText = state.license
     ? `${state.license.message}${needsSetup && !state.license.canWrite
       ? ' Complete first-time setup to access license activation; other editing remains disabled.'
@@ -94,20 +191,20 @@ function showAuth(needsSetup, defaultEmail = '') {
   const licenseMessage = licenseText
     ? `<p class="auth-license ${state.license.canWrite ? '' : 'read-only'}">${ui.escape(licenseText)}</p>`
     : '';
-  authRoot.innerHTML = `<section class="auth-card">
+  authRoot.innerHTML = `<section class="auth-card ${needsSetup ? 'setup-auth-card' : ''}">
     <div class="auth-brand"><img src="./assets/logo.png" alt="Tac Tech Multimedia logo">
       <h1>9As</h1><p>Offline school management</p></div>
     ${licenseMessage}
     ${needsSetup ? `<h2>Set up your school</h2>
       <p class="auth-copy">Create your school profile and first Super Admin account. This account can assign portal access to other users.</p>
       <form data-form="setup">
-        <div class="form-grid">
-          ${ui.textField('School name', 'schoolName', '', { required: true, full: true })}
+        ${setupSchoolProfile}
+        <section class="setup-profile-section"><h3>Super Admin account</h3><div class="form-grid">
           ${ui.textField('Super Admin name', 'name', '', { required: true, full: true, sanitize: 'person-name' })}
           ${ui.textField('Email address', 'email', '', { type: 'email', required: true, full: true })}
           ${ui.textField('Password (at least 10 characters)', 'password', '', { type: 'password', required: true, full: true })}
           ${ui.textField('Confirm password', 'confirmPassword', '', { type: 'password', required: true, full: true })}
-        </div>${logosForm}
+        </div></section>
         <div class="form-actions"><button class="button" type="submit">Create Super Admin</button></div>
       </form>` : `<h2>Welcome back</h2>
       <p class="auth-copy">Sign in to manage your school. Your data stays on this computer.</p>
@@ -263,6 +360,8 @@ async function handleSubmit(form) {
   if (formType === 'setup') {
     values.primaryLogo = await readImage(form.elements.primaryLogo.files[0]);
     values.secondaryLogo = await readImage(form.elements.secondaryLogo.files[0]);
+    values.headmasterSignature = await readImage(form.elements.headmasterSignature.files[0]);
+    values.officialStamp = await readImage(form.elements.officialStamp.files[0]);
     await call(window.nineAs.setupAdmin, values);
     notify('School profile and Super Admin account created. Sign in to continue.');
     showAuth(false, values.email);
@@ -408,6 +507,11 @@ function initialize() {
   attachSearchHandler(authRoot);
   attachSearchHandler(modalRoot);
   const attachImagePreview = (root) => root.addEventListener('change', (event) => {
+    const toggle = event.target.closest('input[type="checkbox"][data-toggle-target]');
+    if (toggle) {
+      const fields = document.getElementById(toggle.dataset.toggleTarget);
+      if (fields) fields.hidden = !toggle.checked;
+    }
     const input = event.target.closest('input[type="file"][data-image-preview]');
     if (!input) return;
     const preview = document.getElementById(`preview-${input.name}`);

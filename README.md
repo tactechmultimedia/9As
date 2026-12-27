@@ -4,13 +4,13 @@
 
 ## What is included
 
-- **First-run setup:** creates the local database, previews a required primary and optional second school logo, and creates the first Super Admin account. School logos are stored as image data in SQLite; `assets/logo.png` is used for in-app branding and `assets/app.ico` is the high-contrast Windows app icon.
+- **First-run setup:** creates the local database, requires the registered school name, primary crest/logo, motto, ownership type, and school/GES code, then creates the first Super Admin account. Optional address, contact, headmaster, bursar, stamp, bank/Mobile Money, and TIN details can be skipped and completed later. School profile images are stored in SQLite; uploaded SVG logos/signatures/stamps are sanitized and converted to WebP. `assets/logo.png` is used for in-app branding and `assets/app.ico` is the high-contrast Windows app icon.
 - **Admissions:** register applicants with a photo and family/contact details, then accept or reject applications. Accepting an application copies those details and the photo into a student record with a unique student number.
 - **Students:** maintain learner photos, family contact details, class placement, academic year, and admission date; search, filter, deactivate, archive, and restore student records.
 - **Academics:** manage academic terms and subjects, set the current term, and save scores and remarks by student, term, and subject.
-- **Finance:** create student fee invoices, record dated cash/mobile-money/bank/cheque payments, track balances, and issue printable receipts with receipt numbers. Overpayments are rejected.
+- **Finance:** create student fee invoices, print bills with configured payment instructions, record dated cash/mobile-money/bank/cheque payments, track balances, and issue printable receipts with receipt numbers. Overpayments are rejected.
 - **Tutors:** create class assessment, examination, and mock books; enter marks for assigned students and subjects; close, reopen, archive, and restore books. Assessment components include CAT 1, CAT 2, group work, and project work.
-- **Administrator:** update school details and logos, use the prefilled Nursery-to-JHS class list (and add custom classes), create staff accounts, assign portal permissions, and scope tutor accounts to assigned classes and subjects.
+- **Administrator:** edit the complete school profile and logos, use the prefilled Nursery-to-JHS class list (and add custom classes), create staff accounts, assign portal permissions, and scope tutor accounts to assigned classes and subjects.
 - **Offline storage:** SQLite is stored in Electron's per-user application data folder (`%APPDATA%/9As/9as.sqlite` on Windows), outside the installation directory; no account, school, or student data is sent to a server.
 - **Portal isolation:** each portal has its own `renderer.js` and `styles.css` under `portals/`. Shared display helpers are in `portals/shared/`; app startup, navigation, and IPC/database code are separate.
 

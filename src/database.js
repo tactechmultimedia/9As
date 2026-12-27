@@ -16,6 +16,41 @@ function initializeDatabase(db) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS school_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      school_name TEXT NOT NULL,
+      motto TEXT NOT NULL,
+      ownership_type TEXT NOT NULL,
+      school_code TEXT NOT NULL,
+      physical_address TEXT NOT NULL DEFAULT '',
+      digital_address TEXT NOT NULL DEFAULT '',
+      town_city TEXT NOT NULL DEFAULT '',
+      region TEXT NOT NULL DEFAULT '',
+      postal_address TEXT NOT NULL DEFAULT '',
+      circuit TEXT NOT NULL DEFAULT '',
+      district TEXT NOT NULL DEFAULT '',
+      primary_phone TEXT NOT NULL DEFAULT '',
+      secondary_phone TEXT NOT NULL DEFAULT '',
+      whatsapp_number TEXT NOT NULL DEFAULT '',
+      official_email TEXT NOT NULL DEFAULT '',
+      website TEXT NOT NULL DEFAULT '',
+      headmaster_name TEXT NOT NULL DEFAULT '',
+      headmaster_signature_enabled INTEGER NOT NULL DEFAULT 0 CHECK (headmaster_signature_enabled IN (0, 1)),
+      headmaster_signature_mime_type TEXT NOT NULL DEFAULT '',
+      headmaster_signature_data BLOB,
+      bursar_name TEXT NOT NULL DEFAULT '',
+      official_stamp_mime_type TEXT NOT NULL DEFAULT '',
+      official_stamp_data BLOB,
+      bank_account_name TEXT NOT NULL DEFAULT '',
+      bank_name TEXT NOT NULL DEFAULT '',
+      bank_branch TEXT NOT NULL DEFAULT '',
+      bank_account_number TEXT NOT NULL DEFAULT '',
+      momo_number TEXT NOT NULL DEFAULT '',
+      merchant_id TEXT NOT NULL DEFAULT '',
+      tin TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,

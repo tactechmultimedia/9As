@@ -6,6 +6,15 @@ const store = require('../src/store');
 
 const logo = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+function setupProfile() {
+  return {
+    schoolName: 'Sample School',
+    motto: 'Learning for life',
+    ownershipType: 'Public',
+    schoolCode: 'GES-12345'
+  };
+}
+
 function createStore() {
   const db = initializeDatabase(new Database(':memory:'));
   const admin = store.createInitialAdmin(db, {
@@ -13,7 +22,7 @@ function createStore() {
     email: 'owner@example.com',
     password: 'correct horse battery',
     confirmPassword: 'correct horse battery',
-    schoolName: 'Sample School',
+    ...setupProfile(),
     primaryLogo: { name: 'school.png', data: logo }
   });
   return { db, admin };
@@ -40,7 +49,7 @@ test('first-run setup creates one super administrator and prevents a second boot
     email: 'owner@example.com',
     password: 'correct horse battery',
     confirmPassword: 'correct horse battery',
-    schoolName: 'Sample School',
+    ...setupProfile(),
     primaryLogo: { name: 'school.png', data: logo }
   });
 
@@ -51,7 +60,66 @@ test('first-run setup creates one super administrator and prevents a second boot
   assert.throws(() => store.saveSchoolClass(db, { name: 'basic 3' }), /already exists/);
   assert.deepEqual(store.getBootstrapStatus(db), { needsSetup: false, schoolName: 'Sample School', logos: ['primary'] });
   assert.equal(store.getSchoolBranding(db).logos.primary, `data:image/png;base64,${Buffer.from(logo).toString('base64')}`);
+  assert.equal(store.getSchoolProfile(db).motto, 'Learning for life');
   assert.throws(() => store.createInitialAdmin(db, {}), /already been completed/);
+  db.close();
+});
+
+test('school profile requires core identity, persists optional details and limits the Finance projection', () => {
+  const { db } = createStore();
+  assert.throws(() => store.saveSchoolProfile(db, { ...setupProfile(), schoolCode: '' }), /School code/);
+  assert.equal(store.getSchoolProfile(db).schoolCode, 'GES-12345');
+
+  const profile = store.saveSchoolProfile(db, {
+    ...setupProfile(),
+    physicalAddress: '12 Main Road',
+    digitalAddress: 'GA-123-4567',
+    region: 'Greater Accra',
+    primaryPhone: '+233 24 000 0000',
+    officialEmail: 'info@school.example',
+    website: 'school.example',
+    headmasterName: 'Ama Mensah',
+    useHeadmasterSignature: true,
+    headmasterSignature: { name: 'signature.png', data: logo },
+    bursarName: 'Kojo Owusu',
+    officialStamp: { name: 'stamp.png', data: logo },
+    bankAccountName: 'Sample School',
+    bankName: 'Ghana Bank',
+    bankAccountNumber: '1234567890',
+    momoNumber: '0240000000',
+    merchantId: 'MERCHANT-7',
+    tin: 'TIN-123'
+  });
+  assert.equal(profile.website, 'https://school.example/');
+  assert.equal(profile.useHeadmasterSignature, true);
+  assert.match(profile.headmasterSignature, /^data:image\/png;base64,/);
+
+  const financeProfile = store.getFinance(db).schoolProfile;
+  assert.equal(financeProfile.bankAccountNumber, '1234567890');
+  assert.equal(financeProfile.bursarName, 'Kojo Owusu');
+  assert.equal(Object.hasOwn(financeProfile, 'tin'), false);
+  assert.equal(store.getAdministratorData(db).schoolProfile.tin, 'TIN-123');
+  db.close();
+});
+
+test('school profile preserves optional images when unchanged and supports explicit removal', () => {
+  const { db } = createStore();
+  store.saveSchoolProfile(db, {
+    ...setupProfile(),
+    useHeadmasterSignature: true,
+    headmasterSignature: { name: 'signature.png', data: logo },
+    officialStamp: { name: 'stamp.png', data: logo }
+  });
+  const preserved = store.saveSchoolProfile(db, {
+    ...setupProfile(), useHeadmasterSignature: true
+  });
+  assert.ok(preserved.headmasterSignature);
+  assert.ok(preserved.officialStamp);
+  const cleared = store.saveSchoolProfile(db, {
+    ...setupProfile(), headmasterSignatureCleared: true, officialStampCleared: true
+  });
+  assert.equal(cleared.headmasterSignature, null);
+  assert.equal(cleared.officialStamp, null);
   db.close();
 });
 

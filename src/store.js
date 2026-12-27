@@ -44,6 +44,55 @@ function optionalEmail(value, label) {
   return email;
 }
 
+function websiteValue(value) {
+  const website = optionalText(value, 'Website', 254);
+  if (!website) return '';
+  const normalized = /^https?:\/\//i.test(website) ? website : `https://${website}`;
+  let url;
+  try {
+    url = new URL(normalized);
+  } catch {
+    fail('Enter a valid school website address.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.')) {
+    fail('Enter a valid school website address.');
+  }
+  return url.toString();
+}
+
+function schoolProfileValues(input = {}) {
+  return {
+    schoolName: requiredText(input.schoolName, 'Official school name', 160),
+    motto: requiredText(input.motto, 'School motto', 250),
+    ownershipType: requiredText(input.ownershipType, 'School ownership or management type', 100),
+    schoolCode: requiredText(input.schoolCode, 'School code / GES Registration ID', 80),
+    physicalAddress: optionalText(input.physicalAddress, 'Physical address', 500),
+    digitalAddress: optionalText(input.digitalAddress, 'GhanaPost GPS digital address', 80),
+    townCity: optionalText(input.townCity, 'Town / city', 100),
+    region: optionalText(input.region, 'Region', 100),
+    postalAddress: optionalText(input.postalAddress, 'Postal address', 250),
+    circuit: optionalText(input.circuit, 'Circuit', 120),
+    district: optionalText(input.district, 'District / municipal education office', 160),
+    primaryPhone: phoneValue(input.primaryPhone, 'Primary phone number'),
+    secondaryPhone: phoneValue(input.secondaryPhone, 'Second phone number'),
+    whatsappNumber: phoneValue(input.whatsappNumber, 'WhatsApp number'),
+    officialEmail: optionalEmail(input.officialEmail, 'official email address'),
+    website: websiteValue(input.website),
+    headmasterName: optionalText(input.headmasterName, 'Headmaster / headmistress name', 160),
+    headmasterSignatureEnabled: Number(input.useHeadmasterSignature === true
+      || input.useHeadmasterSignature === 'true'
+      || input.useHeadmasterSignature === 'on'),
+    bursarName: optionalText(input.bursarName, 'Bursar / accountant name', 160),
+    bankAccountName: optionalText(input.bankAccountName, 'Bank account name', 160),
+    bankName: optionalText(input.bankName, 'Bank name', 120),
+    bankBranch: optionalText(input.bankBranch, 'Bank branch', 120),
+    bankAccountNumber: optionalText(input.bankAccountNumber, 'Bank account number', 80),
+    momoNumber: phoneValue(input.momoNumber, 'Mobile Money number'),
+    merchantId: optionalText(input.merchantId, 'Mobile Money merchant ID', 100),
+    tin: optionalText(input.tin, 'Tax / TIN number', 80)
+  };
+}
+
 function dateValue(value, label) {
   const date = optionalText(value, label, 10);
   if (!date) return '';
@@ -116,7 +165,8 @@ function getUserById(db, id) {
 
 function getBootstrapStatus(db) {
   const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
-  const schoolName = db.prepare("SELECT value FROM settings WHERE key = 'school_name'").get()?.value || '';
+  const schoolName = db.prepare('SELECT school_name FROM school_profile WHERE id = 1').get()?.school_name
+    || db.prepare("SELECT value FROM settings WHERE key = 'school_name'").get()?.value || '';
   const logos = db.prepare('SELECT kind FROM school_logos').all().map((row) => row.kind);
   return { needsSetup: userCount === 0, schoolName, logos };
 }
@@ -147,6 +197,46 @@ function imageDataUrl(row) {
   return `data:${row.photo_mime_type};base64,${Buffer.from(row.photo_data).toString('base64')}`;
 }
 
+function getSchoolProfile(db) {
+  const row = db.prepare('SELECT * FROM school_profile WHERE id = 1').get();
+  const fallbackSchoolName = db.prepare("SELECT value FROM settings WHERE key = 'school_name'").get()?.value || '';
+  return {
+    schoolName: row?.school_name || fallbackSchoolName,
+    motto: row?.motto || '',
+    ownershipType: row?.ownership_type || '',
+    schoolCode: row?.school_code || '',
+    physicalAddress: row?.physical_address || '',
+    digitalAddress: row?.digital_address || '',
+    townCity: row?.town_city || '',
+    region: row?.region || '',
+    postalAddress: row?.postal_address || '',
+    circuit: row?.circuit || '',
+    district: row?.district || '',
+    primaryPhone: row?.primary_phone || '',
+    secondaryPhone: row?.secondary_phone || '',
+    whatsappNumber: row?.whatsapp_number || '',
+    officialEmail: row?.official_email || '',
+    website: row?.website || '',
+    headmasterName: row?.headmaster_name || '',
+    useHeadmasterSignature: Boolean(row?.headmaster_signature_enabled),
+    headmasterSignature: row?.headmaster_signature_data && row?.headmaster_signature_mime_type
+      ? `data:${row.headmaster_signature_mime_type};base64,${Buffer.from(row.headmaster_signature_data).toString('base64')}`
+      : null,
+    bursarName: row?.bursar_name || '',
+    officialStamp: row?.official_stamp_data && row?.official_stamp_mime_type
+      ? `data:${row.official_stamp_mime_type};base64,${Buffer.from(row.official_stamp_data).toString('base64')}`
+      : null,
+    bankAccountName: row?.bank_account_name || '',
+    bankName: row?.bank_name || '',
+    bankBranch: row?.bank_branch || '',
+    bankAccountNumber: row?.bank_account_number || '',
+    momoNumber: row?.momo_number || '',
+    merchantId: row?.merchant_id || '',
+    tin: row?.tin || '',
+    updatedAt: row?.updated_at || ''
+  };
+}
+
 function saveLogo(db, kind, logo) {
   if (!logo) return;
   db.prepare(`
@@ -163,6 +253,95 @@ function getSchoolBranding(db) {
   return { schoolName: getBootstrapStatus(db).schoolName, logos };
 }
 
+function prepareSchoolProfile(db, input = {}, initialSetup = false) {
+  const values = schoolProfileValues(input);
+  const current = db.prepare('SELECT * FROM school_profile WHERE id = 1').get();
+  const currentPrimaryLogo = db.prepare("SELECT kind FROM school_logos WHERE kind = 'primary'").get();
+  const primaryLogo = validateImage(input.primaryLogo, 'Primary school crest / logo', initialSetup || !currentPrimaryLogo);
+  if (input.primaryLogoCleared === 'true' && !primaryLogo) fail('A primary school logo is required.');
+  const secondaryLogo = validateImage(input.secondaryLogo, 'Second school logo');
+  const signature = validateImage(input.headmasterSignature, 'Headmaster signature');
+  const stamp = validateImage(input.officialStamp, 'Official school stamp');
+  const signatureCleared = input.headmasterSignatureCleared === true || input.headmasterSignatureCleared === 'true';
+  const stampCleared = input.officialStampCleared === true || input.officialStampCleared === 'true';
+  const signatureMimeType = signature?.mimeType
+    || (signatureCleared ? '' : current?.headmaster_signature_mime_type || '');
+  const signatureData = signature?.data
+    || (signatureCleared ? null : current?.headmaster_signature_data || null);
+  if (values.headmasterSignatureEnabled && !signatureData) {
+    fail('Upload a headmaster signature or turn off the digital signature option.');
+  }
+  const stampMimeType = stamp?.mimeType || (stampCleared ? '' : current?.official_stamp_mime_type || '');
+  const stampData = stamp?.data || (stampCleared ? null : current?.official_stamp_data || null);
+  return {
+    values,
+    primaryLogo,
+    secondaryLogo,
+    secondaryLogoCleared: input.secondaryLogoCleared === true || input.secondaryLogoCleared === 'true',
+    signatureMimeType,
+    signatureData,
+    stampMimeType,
+    stampData,
+    stampCleared
+  };
+}
+
+function persistSchoolProfile(db, prepared) {
+  const { values } = prepared;
+  db.prepare(`
+    INSERT INTO school_profile (
+      id, school_name, motto, ownership_type, school_code, physical_address, digital_address,
+      town_city, region, postal_address, circuit, district, primary_phone, secondary_phone,
+      whatsapp_number, official_email, website, headmaster_name, headmaster_signature_enabled,
+      headmaster_signature_mime_type, headmaster_signature_data, bursar_name,
+      official_stamp_mime_type, official_stamp_data, bank_account_name, bank_name, bank_branch,
+      bank_account_number, momo_number, merchant_id, tin, updated_at
+    ) VALUES (
+      1, @schoolName, @motto, @ownershipType, @schoolCode, @physicalAddress, @digitalAddress,
+      @townCity, @region, @postalAddress, @circuit, @district, @primaryPhone, @secondaryPhone,
+      @whatsappNumber, @officialEmail, @website, @headmasterName, @headmasterSignatureEnabled,
+      @signatureMimeType, @signatureData, @bursarName, @stampMimeType, @stampData,
+      @bankAccountName, @bankName, @bankBranch, @bankAccountNumber, @momoNumber, @merchantId,
+      @tin, CURRENT_TIMESTAMP
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      school_name = excluded.school_name, motto = excluded.motto,
+      ownership_type = excluded.ownership_type, school_code = excluded.school_code,
+      physical_address = excluded.physical_address, digital_address = excluded.digital_address,
+      town_city = excluded.town_city, region = excluded.region, postal_address = excluded.postal_address,
+      circuit = excluded.circuit, district = excluded.district, primary_phone = excluded.primary_phone,
+      secondary_phone = excluded.secondary_phone, whatsapp_number = excluded.whatsapp_number,
+      official_email = excluded.official_email, website = excluded.website,
+      headmaster_name = excluded.headmaster_name,
+      headmaster_signature_enabled = excluded.headmaster_signature_enabled,
+      headmaster_signature_mime_type = excluded.headmaster_signature_mime_type,
+      headmaster_signature_data = excluded.headmaster_signature_data,
+      bursar_name = excluded.bursar_name,
+      official_stamp_mime_type = excluded.official_stamp_mime_type,
+      official_stamp_data = excluded.official_stamp_data,
+      bank_account_name = excluded.bank_account_name, bank_name = excluded.bank_name,
+      bank_branch = excluded.bank_branch, bank_account_number = excluded.bank_account_number,
+      momo_number = excluded.momo_number, merchant_id = excluded.merchant_id, tin = excluded.tin,
+      updated_at = CURRENT_TIMESTAMP
+  `).run({
+    ...values,
+    signatureMimeType: prepared.signatureMimeType,
+    signatureData: prepared.signatureData,
+    stampMimeType: prepared.stampMimeType,
+    stampData: prepared.stampData
+  });
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(values.schoolName);
+  saveLogo(db, 'primary', prepared.primaryLogo);
+  saveLogo(db, 'secondary', prepared.secondaryLogo);
+  if (prepared.secondaryLogoCleared) db.prepare("DELETE FROM school_logos WHERE kind = 'secondary'").run();
+}
+
+function saveSchoolProfile(db, input = {}) {
+  const prepared = prepareSchoolProfile(db, input);
+  db.transaction(() => persistSchoolProfile(db, prepared))();
+  return getSchoolProfile(db);
+}
+
 function createInitialAdmin(db, input = {}) {
   if (db.prepare('SELECT COUNT(*) AS count FROM users').get().count !== 0) {
     fail('Initial administrator setup has already been completed.');
@@ -171,9 +350,7 @@ function createInitialAdmin(db, input = {}) {
   const email = emailValue(input.email);
   const password = passwordValue(input.password);
   if (input.password !== input.confirmPassword) fail('Passwords do not match.');
-  const schoolName = requiredText(input.schoolName, 'School name');
-  const primaryLogo = validateImage(input.primaryLogo, 'Primary school logo', true);
-  const secondaryLogo = validateImage(input.secondaryLogo, 'Second school logo');
+  const schoolProfile = prepareSchoolProfile(db, input, true);
   const credentials = hashPassword(password);
 
   const create = db.transaction(() => {
@@ -181,9 +358,7 @@ function createInitialAdmin(db, input = {}) {
       INSERT INTO users (name, email, password_hash, password_salt, role, permissions)
       VALUES (?, ?, ?, ?, 'super_admin', ?)
     `).run(name, email, credentials.hash, credentials.salt, JSON.stringify(PORTALS));
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(schoolName);
-    saveLogo(db, 'primary', primaryLogo);
-    saveLogo(db, 'secondary', secondaryLogo);
+    persistSchoolProfile(db, schoolProfile);
     return result.lastInsertRowid;
   });
   return publicUser(getUserById(db, create()));
@@ -862,11 +1037,41 @@ function getFinance(db) {
     terms: db.prepare('SELECT * FROM academic_terms ORDER BY school_year DESC, id DESC').all(),
     invoices,
     payments,
+    schoolProfile: getFinanceSchoolProfile(db),
     totals: {
       invoiced: invoices.reduce((sum, invoice) => sum + invoice.amount, 0),
       paid: invoices.reduce((sum, invoice) => sum + invoice.paid, 0),
       outstanding: invoices.reduce((sum, invoice) => sum + invoice.balance, 0)
     }
+  };
+}
+
+function getFinanceSchoolProfile(db) {
+  const profile = getSchoolProfile(db);
+  return {
+    schoolName: profile.schoolName,
+    motto: profile.motto,
+    schoolCode: profile.schoolCode,
+    physicalAddress: profile.physicalAddress,
+    digitalAddress: profile.digitalAddress,
+    townCity: profile.townCity,
+    region: profile.region,
+    primaryPhone: profile.primaryPhone,
+    secondaryPhone: profile.secondaryPhone,
+    whatsappNumber: profile.whatsappNumber,
+    officialEmail: profile.officialEmail,
+    website: profile.website,
+    headmasterName: profile.headmasterName,
+    useHeadmasterSignature: profile.useHeadmasterSignature,
+    headmasterSignature: profile.useHeadmasterSignature ? profile.headmasterSignature : null,
+    bursarName: profile.bursarName,
+    officialStamp: profile.officialStamp,
+    bankAccountName: profile.bankAccountName,
+    bankName: profile.bankName,
+    bankBranch: profile.bankBranch,
+    bankAccountNumber: profile.bankAccountNumber,
+    momoNumber: profile.momoNumber,
+    merchantId: profile.merchantId
   };
 }
 
@@ -925,7 +1130,8 @@ function getAdministratorData(db) {
   return {
     users: listUsers(db),
     classes: listSchoolClasses(db),
-    subjects: db.prepare('SELECT id, name, code, class_level FROM subjects ORDER BY name COLLATE NOCASE').all()
+    subjects: db.prepare('SELECT id, name, code, class_level FROM subjects ORDER BY name COLLATE NOCASE').all(),
+    schoolProfile: getSchoolProfile(db)
   };
 }
 
@@ -1021,7 +1227,11 @@ function updateUser(db, actor, input = {}) {
 
 function updateSchoolName(db, input = {}) {
   const schoolName = requiredText(input.schoolName, 'School name', 160);
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(schoolName);
+  db.transaction(() => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('school_name', ?)").run(schoolName);
+    db.prepare('UPDATE school_profile SET school_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1')
+      .run(schoolName);
+  })();
   return { schoolName };
 }
 
@@ -1040,6 +1250,7 @@ module.exports = {
   getAdmissionReport,
   getFinance,
   getSchoolBranding,
+  getSchoolProfile,
   getSchoolSetupData,
   getTutorBook,
   getTutorPortal,
@@ -1055,6 +1266,7 @@ module.exports = {
   recordPayment,
   saveAcademicRecord,
   saveAdmission,
+  saveSchoolProfile,
   importStudents,
   recordAdmissionAudit,
   saveSchoolClass,

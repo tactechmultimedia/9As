@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   currentUser: invoke('app:current-user'),
   dashboard: invoke('dashboard:get'),
   saveSchoolLogos: invoke('school:save-logos'),
+  saveSchoolProfile: invoke('school:save-profile'),
   exportLicenseRequest: invoke('license:export-request'),
   importLicense: invoke('license:import'),
   backupSchoolDatabase: invoke('school:backup'),

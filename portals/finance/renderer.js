@@ -10,8 +10,9 @@
       <td class="currency">${ui.currency(invoice.amount)}</td><td class="currency">${ui.currency(invoice.paid)}</td>
       <td class="currency"><strong>${ui.currency(invoice.balance)}</strong></td>
       <td>${ui.badge(invoice.balance === 0 ? 'Paid' : invoice.paid > 0 ? 'Partial' : 'Pending')}</td>
-      <td>${invoice.balance > 0 ? `<button class="button secondary small" data-action="record-payment"
-        data-id="${invoice.id}" data-balance="${invoice.balance}">Record payment</button>` : '—'}</td>
+      <td><button class="button secondary small" data-action="view-bill" data-id="${invoice.id}">View bill</button>
+        ${invoice.balance > 0 ? `<button class="button secondary small" data-action="record-payment"
+          data-id="${invoice.id}" data-balance="${invoice.balance}">Record payment</button>` : ''}</td>
     </tr>`).join('') : ui.emptyRow(7, 'No fee invoices yet', 'Create an invoice to start tracking fees.');
     const paymentRows = data.payments.length ? data.payments.map((payment) => `<tr data-search="${ui.escape([
       payment.receipt_no, payment.student_no, payment.first_name, payment.last_name, payment.description, payment.reference
@@ -68,12 +69,16 @@
   function receiptMarkup(payment, state) {
     const logo = state.branding?.logos?.primary;
     const secondLogo = state.branding?.logos?.secondary;
+    const profile = state.data?.schoolProfile || {};
     return `<article class="receipt-print" id="receipt-print">
       <header class="receipt-brand">
         ${logo ? `<img src="${logo}" alt="">` : ''}
-        <div><h2>${ui.escape(state.schoolName || 'School')}</h2><p>OFFICIAL PAYMENT RECEIPT</p></div>
+        <div><h2>${ui.escape(profile.schoolName || state.schoolName || 'School')}</h2>
+          ${profile.motto ? `<p>${ui.escape(profile.motto)}</p>` : ''}
+          <p>OFFICIAL PAYMENT RECEIPT</p></div>
         ${secondLogo ? `<img src="${secondLogo}" alt="">` : ''}
       </header>
+      ${schoolContactMarkup(profile)}
       <div class="receipt-grid">
         <p><span>Receipt number</span><strong>${ui.escape(payment.receipt_no || '—')}</strong></p>
         <p><span>Payment date</span><strong>${ui.date(payment.paid_at)}</strong></p>
@@ -84,8 +89,71 @@
         <p><span>Reference</span><strong>${ui.escape(payment.reference || '—')}</strong></p>
         <p class="receipt-total"><span>Amount paid</span><strong>${ui.currency(payment.amount)}</strong></p>
       </div><p class="receipt-note">This is a computer-generated receipt. Thank you.<br>
+        ${profile.bursarName ? `Received by: <strong>${ui.escape(profile.bursarName)}</strong><br>` : ''}
+        ${profile.officialStamp ? `<img class="finance-stamp" src="${profile.officialStamp}" alt="School stamp">` : ''}
+        ${profile.useHeadmasterSignature && profile.headmasterSignature
+        ? `<img class="finance-signature" src="${profile.headmasterSignature}" alt="Headmaster signature">` : ''}<br>
         A Product of Tac Tech Multimedia · Contact Support: <strong>0240 443 532</strong></p>
     </article>`;
+  }
+
+  function schoolContactMarkup(profile) {
+    const contact = [
+      [profile.physicalAddress, profile.townCity, profile.region].filter(Boolean).join(', '),
+      profile.digitalAddress,
+      profile.primaryPhone,
+      profile.secondaryPhone,
+      profile.officialEmail
+    ].filter(Boolean);
+    return contact.length ? `<p class="finance-school-contact">${contact.map(ui.escape).join(' · ')}</p>` : '';
+  }
+
+  function billMarkup(invoice, env) {
+    const profile = env.data.schoolProfile || {};
+    const logo = env.state.branding?.logos?.primary;
+    const secondLogo = env.state.branding?.logos?.secondary;
+    const paymentDetails = [
+      profile.bankAccountName && `Account name: ${profile.bankAccountName}`,
+      profile.bankName && `Bank: ${profile.bankName}`,
+      profile.bankBranch && `Branch: ${profile.bankBranch}`,
+      profile.bankAccountNumber && `Account number: ${profile.bankAccountNumber}`,
+      profile.momoNumber && `Mobile Money: ${profile.momoNumber}`,
+      profile.merchantId && `Merchant ID: ${profile.merchantId}`
+    ].filter(Boolean);
+    return `<article class="receipt-print" id="bill-print">
+      <header class="receipt-brand">
+        ${logo ? `<img src="${logo}" alt="">` : ''}
+        <div><h2>${ui.escape(profile.schoolName || env.state.schoolName || 'School')}</h2>
+          ${profile.motto ? `<p>${ui.escape(profile.motto)}</p>` : ''}
+          <p>FEE BILL / PAYMENT NOTICE</p></div>
+        ${secondLogo ? `<img src="${secondLogo}" alt="">` : ''}
+      </header>
+      ${schoolContactMarkup(profile)}
+      <div class="receipt-grid">
+        <p><span>Bill number</span><strong>${ui.escape(`INV-${invoice.id}`)}</strong></p>
+        <p><span>Bill date</span><strong>${ui.date(invoice.created_at)}</strong></p>
+        <p><span>Student</span><strong>${ui.escape(`${invoice.first_name} ${invoice.last_name}`)}</strong></p>
+        <p><span>Student number</span><strong>${ui.escape(invoice.student_no)}</strong></p>
+        <p><span>Fee description</span><strong>${ui.escape(invoice.description)}</strong></p>
+        <p><span>Term</span><strong>${ui.escape(invoice.term_name ? `${invoice.term_name} ${invoice.school_year || ''}` : '—')}</strong></p>
+        <p><span>Total billed</span><strong>${ui.currency(invoice.amount)}</strong></p>
+        <p><span>Paid</span><strong>${ui.currency(invoice.paid)}</strong></p>
+        <p class="receipt-total"><span>Balance due</span><strong>${ui.currency(invoice.balance)}</strong></p>
+      </div>
+      ${paymentDetails.length ? `<section class="bill-payment-details"><h3>Payment instructions</h3>
+        <p>${paymentDetails.map(ui.escape).join('<br>')}</p></section>` : ''}
+      <p class="receipt-note">
+        ${profile.bursarName ? `Bursar / Accountant: <strong>${ui.escape(profile.bursarName)}</strong><br>` : ''}
+        ${profile.officialStamp ? `<img class="finance-stamp" src="${profile.officialStamp}" alt="School stamp">` : ''}
+        ${profile.useHeadmasterSignature && profile.headmasterSignature
+        ? `<img class="finance-signature" src="${profile.headmasterSignature}" alt="Headmaster signature">` : ''}<br>
+        A Product of Tac Tech Multimedia · Contact Support: <strong>0240 443 532</strong></p>
+    </article>`;
+  }
+
+  function openBill(invoice, env) {
+    ui.openModal('Fee bill', `${billMarkup(invoice, env)}
+      <div class="form-actions"><button class="button" type="button" data-action="print-bill">Print bill</button></div>`, true);
   }
 
   async function submit(form, values, env) {
@@ -125,7 +193,11 @@
       openReceipt(env.data.payments.find((payment) => payment.id === Number(target.dataset.id)), env);
       return true;
     }
-    if (action === 'print-receipt') {
+    if (action === 'view-bill') {
+      openBill(env.data.invoices.find((invoice) => invoice.id === Number(target.dataset.id)), env);
+      return true;
+    }
+    if (action === 'print-receipt' || action === 'print-bill') {
       window.print();
       return true;
     }

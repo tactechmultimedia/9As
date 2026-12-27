@@ -17,6 +17,7 @@ const portalNames = new Set(['admissions', 'students', 'academics', 'finance', '
 const mutatingChannels = new Set([
   'auth:setup-admin',
   'school:save-logos',
+  'school:save-profile',
   'admissions:save',
   'admissions:set-status',
   'admissions:save-student',
@@ -142,6 +143,10 @@ function registerHandlers() {
   register('school:save-logos', (event, input) => {
     requirePortal(event, 'administrator');
     return store.setSchoolLogos(db, input);
+  });
+  register('school:save-profile', (event, input) => {
+    requirePortal(event, 'administrator');
+    return store.saveSchoolProfile(db, input);
   });
 
   register('admissions:list', (event) => {

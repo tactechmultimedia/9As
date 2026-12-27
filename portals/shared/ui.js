@@ -48,20 +48,27 @@
     </div>`;
   }
 
-  function imageField(label, name, previewUrl = '', { required = false, full = false } = {}) {
+  function imageField(label, name, previewUrl = '', {
+    required = false,
+    full = false,
+    removable = true,
+    accept = 'image/png,image/jpeg,image/webp',
+    help = 'PNG, JPEG, or WebP; maximum 2 MB.'
+  } = {}) {
     const hasPreview = Boolean(previewUrl);
     return `<div class="field image-upload${full ? ' full' : ''}">
       <label for="${escape(name)}">${escape(label)}${required ? ' *' : ''}</label>
-      <input id="${escape(name)}" name="${escape(name)}" type="file" accept="image/png,image/jpeg,image/webp"
+      <input id="${escape(name)}" name="${escape(name)}" type="file" accept="${escape(accept)}"
         data-image-preview ${required ? 'required' : ''}>
       <input type="hidden" name="${escape(name)}Cleared" value="false">
       <div class="image-preview-row">
         <img id="preview-${escape(name)}" class="image-preview ${hasPreview ? '' : 'is-hidden'}"
           ${hasPreview ? `src="${escape(previewUrl)}"` : ''} alt="${escape(label)} preview">
-        <button type="button" class="button secondary small ${hasPreview ? '' : 'is-hidden'}"
+        ${removable ? `<button type="button" class="button secondary small ${hasPreview ? '' : 'is-hidden'}"
           data-action="clear-image" data-target="${escape(name)}">Remove image</button>
+          ` : ''}
       </div>
-      <p class="muted image-help">PNG, JPEG, or WebP; maximum 2 MB.</p>
+      <p class="muted image-help">${escape(help)}</p>
     </div>`;
   }
 

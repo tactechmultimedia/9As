@@ -51,7 +51,7 @@ test('each isolated portal renderer produces its own page and local workflow', (
     academics: 'Academic records',
     finance: 'Payments and receipts',
     tutors: 'Create a book',
-    administrator: 'School details and logos'
+    administrator: 'School Profile'
   };
 
   for (const [portalName, expectedContent] of Object.entries(examples)) {
@@ -99,15 +99,44 @@ test('Admissions contains isolated directory, reporting, recovery, import, audit
   assert.match(portals.admissions.render(data, admissionsStaff), /Admissions dashboard/);
 });
 
-test('initial setup requests school logos and UI is built without SMS network assets', () => {
+test('initial setup collects required identity and optional school details without network assets', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8');
 
   for (const portal of ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']) {
     assert.match(html, new RegExp(`portals/${portal}/renderer\\.js`));
   }
-  assert.match(renderer, /imageField\('First school logo', 'primaryLogo', '', \{ required: true \}\)/);
-  assert.match(renderer, /imageField\('Second school logo \(optional\)', 'secondaryLogo'\)/);
+  assert.match(renderer, /textField\('Official school name', 'schoolName'/);
+  assert.match(renderer, /imageField\('Primary school crest \/ logo', 'primaryLogo'/);
+  assert.match(renderer, /textField\('School motto \/ slogan', 'motto'/);
+  assert.match(renderer, /textField\('School type \/ ownership', 'ownershipType'/);
+  assert.match(renderer, /textField\('School code \/ GES Registration ID', 'schoolCode'/);
+  assert.match(renderer, /<details class="setup-optional-section">/);
+  assert.match(renderer, /name="useHeadmasterSignature"/);
   assert.match(renderer, /Contact Support: <strong>0240 443 532<\/strong>/);
   assert.doesNotMatch(html, /firebase|fonts\.googleapis|cdnjs\.cloudflare/);
+});
+
+test('Administrator exposes the complete school profile as editable settings', () => {
+  const administrator = loadPortals().administrator;
+  const markup = administrator.render({
+    users: [], classes: [], subjects: [],
+    schoolProfile: { schoolName: 'Sample School', motto: 'Learning for life', useHeadmasterSignature: true }
+  }, {
+    user: { id: 1, name: 'Owner', role: 'super_admin', permissions: [] },
+    portals: [{ id: 'administrator', label: 'Administrator' }],
+    state: { branding: { logos: { primary: 'data:image/png;base64,AA==' } } },
+    schoolName: 'Sample School',
+    license: { canWrite: true, message: 'Active' }
+  });
+  assert.match(markup, /data-form="school-profile"/);
+  for (const field of [
+    'schoolName', 'motto', 'ownershipType', 'schoolCode', 'physicalAddress', 'digitalAddress',
+    'postalAddress', 'circuit', 'district', 'primaryPhone', 'secondaryPhone', 'whatsappNumber',
+    'officialEmail', 'website', 'headmasterName', 'useHeadmasterSignature',
+    'headmasterSignature', 'bursarName', 'officialStamp', 'bankAccountName', 'bankName',
+    'bankBranch', 'bankAccountNumber', 'momoNumber', 'merchantId', 'tin'
+  ]) {
+    assert.match(markup, new RegExp(`name="${field}"`), `${field} is editable`);
+  }
 });

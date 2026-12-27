@@ -43,29 +43,75 @@
     }).join('') || ui.emptyRow(5, 'No user accounts', 'Create staff accounts and assign the portals they need.');
     const classRows = data.classes.map((name) => `<span class="badge">${ui.escape(name)}</span>`).join('')
       || '<span class="muted">No classes added yet.</span>';
-    return `${ui.heading('Administrator', 'Manage school branding, classes, user accounts, and portal-level access.')}
-      <div class="split-grid">
-        <section class="panel"><div class="panel-head"><div><h3>School details and logos</h3><p>School marks are stored in the local database.</p></div></div>
-          <div class="panel-body">
-            <form data-form="school-name" data-portal="administrator"><div class="form-grid">
-              ${ui.textField('School name', 'schoolName', env.schoolName, { required: true, full: true })}
-            </div><div class="form-actions"><button class="button" type="submit">Save school name</button></div></form>
-            <form data-form="school-logos" data-portal="administrator" class="school-logo-form">
+    const profile = data.schoolProfile || {};
+    const logos = env.state?.branding?.logos || {};
+    const logoAccept = 'image/png,image/jpeg,image/webp,image/svg+xml,.svg';
+    return `${ui.heading('Administrator', 'Manage the school profile, classes, user accounts, and portal-level access.')}
+      <section class="panel school-profile-panel"><div class="panel-head"><div><h3>School Profile</h3>
+          <p>Required identity information and optional school details. Logos and images are stored locally.</p></div></div>
+          <div class="panel-body"><form data-form="school-profile" data-portal="administrator">
+            <h4>Required school identity</h4>
+            <div class="form-grid">
+              ${ui.textField('Official school name', 'schoolName', profile.schoolName || env.schoolName, { required: true, full: true, maxLength: 160 })}
+              ${ui.textField('School motto / slogan', 'motto', profile.motto, { required: true, full: true, maxLength: 250 })}
+              ${ui.textField('School type / ownership', 'ownershipType', profile.ownershipType, {
+                required: true, placeholder: 'For example: Public, Private, Mission', maxLength: 100
+              })}
+              ${ui.textField('School code / GES Registration ID', 'schoolCode', profile.schoolCode, { required: true, maxLength: 80 })}
+              ${ui.imageField('Change primary school crest / logo', 'primaryLogo', logos.primary, {
+                full: true, removable: false, accept: logoAccept,
+                help: 'PNG, JPEG, WebP, or SVG; maximum 2 MB. SVG files are safely converted to WebP.'
+              })}
+              ${ui.imageField('Second school logo (optional)', 'secondaryLogo', logos.secondary, {
+                full: true, accept: logoAccept,
+                help: 'Leave unchanged to keep the current image; remove it to clear the optional logo.'
+              })}
+            </div>
+            <details class="profile-optional-fields"><summary>Optional school details</summary>
               <div class="form-grid">
-                ${ui.imageField('Replace primary school logo', 'primaryLogo')}
-                ${ui.imageField('Replace second school logo', 'secondaryLogo')}
-              </div><p class="muted">PNG, JPEG, or WebP; maximum 2 MB per image. Leave a field empty to keep its current logo.</p>
-              <div class="form-actions"><button class="button secondary" type="submit">Save logos</button></div>
-            </form>
-          </div>
+                ${ui.textField('Physical address', 'physicalAddress', profile.physicalAddress, { full: true, maxLength: 500 })}
+                ${ui.textField('GhanaPost GPS digital address', 'digitalAddress', profile.digitalAddress, { maxLength: 80 })}
+                ${ui.textField('Town / city', 'townCity', profile.townCity, { maxLength: 100 })}
+                ${ui.textField('Region', 'region', profile.region, { maxLength: 100 })}
+                ${ui.textField('Postal address', 'postalAddress', profile.postalAddress, { full: true, maxLength: 250 })}
+                ${ui.textField('Circuit', 'circuit', profile.circuit, { maxLength: 120 })}
+                ${ui.textField('District / municipal education office', 'district', profile.district, { maxLength: 160 })}
+                ${ui.textField('Primary phone number', 'primaryPhone', profile.primaryPhone, { type: 'tel', maxLength: 40 })}
+                ${ui.textField('Second phone number', 'secondaryPhone', profile.secondaryPhone, { type: 'tel', maxLength: 40 })}
+                ${ui.textField('WhatsApp number', 'whatsappNumber', profile.whatsappNumber, { type: 'tel', maxLength: 40 })}
+                ${ui.textField('Official email address', 'officialEmail', profile.officialEmail, { type: 'email', maxLength: 254 })}
+                ${ui.textField('School website', 'website', profile.website, { type: 'url', maxLength: 254 })}
+                ${ui.textField('Headmaster / headmistress full name', 'headmasterName', profile.headmasterName, { maxLength: 160 })}
+                <label class="profile-signature-toggle"><input type="checkbox" name="useHeadmasterSignature"
+                  data-toggle-target="administrator-signature-fields" ${profile.useHeadmasterSignature ? 'checked' : ''}>
+                  Use a digital headmaster signature</label>
+                <div id="administrator-signature-fields" class="full" ${profile.useHeadmasterSignature ? '' : 'hidden'}>
+                  ${ui.imageField('Headmaster signature image', 'headmasterSignature', profile.headmasterSignature, {
+                    full: true, accept: logoAccept, help: 'Optional PNG, JPEG, WebP, or SVG; maximum 2 MB.'
+                  })}
+                </div>
+                ${ui.textField('Bursar / accountant full name', 'bursarName', profile.bursarName, { maxLength: 160 })}
+                ${ui.imageField('Official school stamp', 'officialStamp', profile.officialStamp, {
+                  full: true, accept: logoAccept, help: 'Optional PNG, JPEG, WebP, or SVG; maximum 2 MB.'
+                })}
+                ${ui.textField('Bank account name', 'bankAccountName', profile.bankAccountName, { maxLength: 160 })}
+                ${ui.textField('Bank name', 'bankName', profile.bankName, { maxLength: 120 })}
+                ${ui.textField('Bank branch', 'bankBranch', profile.bankBranch, { maxLength: 120 })}
+                ${ui.textField('Bank account number', 'bankAccountNumber', profile.bankAccountNumber, { maxLength: 80 })}
+                ${ui.textField('Mobile Money number', 'momoNumber', profile.momoNumber, { type: 'tel', maxLength: 40 })}
+                ${ui.textField('Mobile Money Merchant ID', 'merchantId', profile.merchantId, { maxLength: 100 })}
+                ${ui.textField('Tax / TIN number', 'tin', profile.tin, { maxLength: 80 })}
+              </div>
+            </details>
+            <div class="form-actions"><button class="button" type="submit">Save school profile</button></div>
+          </form></div>
         </section>
-        <section class="panel"><div class="panel-head"><div><h3>School classes</h3><p>${data.classes.length} class levels used</p></div></div>
+      <section class="panel"><div class="panel-head"><div><h3>School classes</h3><p>${data.classes.length} class levels used</p></div></div>
           <div class="panel-body"><form data-form="school-class" data-portal="administrator" class="inline-form">
             ${ui.textField('Add a class', 'name', '', { required: true })}
             <button class="button" type="submit">Add class</button>
           </form><div class="class-tags">${classRows}</div></div>
-        </section>
-      </div>
+      </section>
       <section class="panel license-panel"><div class="panel-head"><div><h3>License and data backup</h3>
         <p>GH₵200 per computer per year after the 14-day free trial.</p></div>
         <span class="badge ${license.canWrite ? 'active' : 'inactive'}">${ui.escape(licenseStatusLabel)}</span></div>
@@ -108,16 +154,17 @@
   async function submit(form, values, env) {
     const formType = form.dataset.form;
     const formData = new FormData(form);
-    if (formType === 'school-name') {
-      const result = await env.call(window.nineAs.users.updateSchoolName, values);
-      env.state.schoolName = result.schoolName;
-      env.notify('School name updated.');
-    } else if (formType === 'school-logos') {
+    if (formType === 'school-profile') {
       const primaryLogo = await env.readImage(form.elements.primaryLogo.files[0]);
       const secondaryLogo = await env.readImage(form.elements.secondaryLogo.files[0]);
-      await env.call(window.nineAs.saveSchoolLogos, { primaryLogo, secondaryLogo });
+      const headmasterSignature = await env.readImage(form.elements.headmasterSignature.files[0]);
+      const officialStamp = await env.readImage(form.elements.officialStamp.files[0]);
+      const profile = await env.call(window.nineAs.saveSchoolProfile, {
+        ...values, primaryLogo, secondaryLogo, headmasterSignature, officialStamp
+      });
+      env.state.schoolName = profile.schoolName;
       env.state.branding = await env.call(window.nineAs.schoolBranding);
-      env.notify('School logos updated.');
+      env.notify('School profile updated.');
     } else if (formType === 'school-class') {
       await env.call(window.nineAs.saveSchoolClass, values);
       env.setup = await env.call(window.nineAs.schoolSetupData);
