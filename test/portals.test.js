@@ -32,7 +32,6 @@ test('each isolated portal renderer produces its own page and local workflow', (
     user: { id: 1, name: 'Owner', role: 'super_admin', permissions: [] },
     schoolName: 'Sample School',
     data: {
-      applications: [],
       students: [],
       archivedStudents: [],
       audit: [],
@@ -52,13 +51,17 @@ test('each isolated portal renderer produces its own page and local workflow', (
     }
   };
   const examples = {
-    admissions: 'New application',
+    admissions: 'New admission',
     students: 'Query Builder',
     academics: 'Academic records',
     finance: 'Payments and receipts',
     tutors: 'Create a book',
     administrator: 'School Profile'
   };
+
+  const admissionsMarkup = portals.admissions.render(environment.data, environment);
+  assert.match(admissionsMarkup, /data-action="new-admission"/);
+  assert.doesNotMatch(admissionsMarkup, /application|review|accept|reject/i);
 
   for (const [portalName, expectedContent] of Object.entries(examples)) {
     const markup = portals[portalName].render(environment.data, environment);
@@ -194,7 +197,6 @@ test('Admissions contains isolated directory, reporting, recovery, import, audit
   };
   const expected = {
     dashboard: 'Admissions dashboard',
-    applications: 'Applications',
     students: 'Student directory',
     reports: 'Student report',
     deleted: 'Archived students',
@@ -205,7 +207,9 @@ test('Admissions contains isolated directory, reporting, recovery, import, audit
   };
   for (const [view, content] of Object.entries(expected)) {
     await portals.admissions.click('admissions-view', { dataset: { view } }, environment);
-    assert.match(portals.admissions.render(data, environment), new RegExp(content, 'i'));
+    const markup = portals.admissions.render(data, environment);
+    assert.match(markup, new RegExp(content, 'i'));
+    assert.doesNotMatch(markup, /review applications|accept this application|new application/i);
   }
   await portals.admissions.click('admissions-view', { dataset: { view: 'audit' } }, environment);
   const admissionsStaff = { ...environment, user: { ...environment.user, id: 2, role: 'staff', permissions: ['admissions'] } };

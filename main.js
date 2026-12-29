@@ -18,8 +18,6 @@ const mutatingChannels = new Set([
   'auth:setup-admin',
   'school:save-logos',
   'school:save-profile',
-  'admissions:save',
-  'admissions:set-status',
   'admissions:save-student',
   'admissions:set-student-status',
   'admissions:set-student-deleted',
@@ -160,8 +158,7 @@ function registerHandlers() {
   register('admissions:list', (event) => {
     const actor = requirePortal(event, 'admissions');
     return {
-      applications: store.listAdmissions(db),
-      students: store.listActiveStudents(db),
+      students: store.listStudents(db),
       archivedStudents: [],
       archivedCount: actor.role === 'super_admin' ? store.countArchivedStudents(db) : 0,
       audit: [],
@@ -175,16 +172,6 @@ function registerHandlers() {
   register('admissions:list-audit', (event) => {
     requireSuperAdmin(event);
     return store.listAdmissionsAudit(db);
-  });
-  register('admissions:save', (event, input = {}) => {
-    return admissionMutation(event, input.id ? 'Application updated' : 'Application created',
-      () => store.saveAdmission(db, input),
-      (result) => `Application ${result.application_no} (record ${result.id})`);
-  });
-  register('admissions:set-status', (event, input = {}) => {
-    return admissionMutation(event, `Application ${input.status}`,
-      () => store.setAdmissionStatus(db, input),
-      (result) => `Application record ${result.admission.id}; student ${result.studentId || 'not enrolled'}`);
   });
   register('admissions:save-student', (event, input = {}) => {
     return admissionMutation(event, input.id ? 'Student updated' : 'Student created',

@@ -413,7 +413,7 @@ function getDashboard(db, user) {
   const metrics = {};
 
   if (allowed.has('admissions')) {
-    metrics.pendingAdmissions = db.prepare("SELECT COUNT(*) AS count FROM admissions WHERE status = 'Pending'").get().count;
+    metrics.admissionStudents = db.prepare('SELECT COUNT(*) AS count FROM students WHERE deleted_at IS NULL').get().count;
   }
   if (allowed.has('students')) {
     metrics.students = db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active'").get().count;
@@ -437,136 +437,6 @@ function getDashboard(db, user) {
     metrics.users = db.prepare('SELECT COUNT(*) AS count FROM users WHERE active = 1').get().count;
   }
   return { schoolName, metrics };
-}
-
-function listAdmissions(db) {
-  return db.prepare('SELECT * FROM admissions ORDER BY created_at DESC, id DESC').all()
-    .map((row) => ({ ...row, photo: imageDataUrl(row) }));
-}
-
-function admissionValues(input) {
-  return {
-    firstName: personName(input.firstName, 'First name'),
-    lastName: personName(input.lastName, 'Last name'),
-    otherNames: personName(input.otherNames, 'Other names', true),
-    gender: optionalText(input.gender, 'Gender', 30),
-    dateOfBirth: dateValue(input.dateOfBirth, 'Date of birth'),
-    className: requiredText(input.className, 'Class'),
-    schoolYear: optionalText(input.schoolYear, 'School year', 20),
-    admissionDate: dateValue(input.admissionDate, 'Admission date'),
-    guardianName: personName(input.guardianName, 'Guardian name', true),
-    guardianPhone: phoneValue(input.guardianPhone, 'Guardian phone'),
-    motherName: personName(input.motherName, "Mother's name", true),
-    motherPhone: phoneValue(input.motherPhone, "Mother's phone"),
-    motherResidence: optionalText(input.motherResidence, "Mother's residence", 500),
-    fatherName: personName(input.fatherName, "Father's name", true),
-    fatherPhone: phoneValue(input.fatherPhone, "Father's phone"),
-    fatherResidence: optionalText(input.fatherResidence, "Father's residence", 500),
-    parentEmail: optionalEmail(input.parentEmail, 'parent email'),
-    address: optionalText(input.address, 'Address', 500),
-    photo: validateImage(input.photo, 'Applicant photo'),
-    photoCleared: Number(input.photoCleared === true || input.photoCleared === 'true')
-  };
-}
-
-function saveAdmission(db, input = {}) {
-  const values = admissionValues(input);
-  if (input.id) {
-    const id = positiveId(input.id, 'Application');
-    const existing = db.prepare('SELECT status FROM admissions WHERE id = ?').get(id);
-    if (!existing) fail('Admission application was not found.');
-    if (existing.status === 'Accepted') fail('Edit this learner from the student register.');
-    db.prepare(`
-      UPDATE admissions SET first_name = @firstName, last_name = @lastName, other_names = @otherNames,
-        gender = @gender, date_of_birth = @dateOfBirth, class_name = @className,
-        guardian_name = @guardianName, guardian_phone = @guardianPhone, address = @address,
-        school_year = @schoolYear, admission_date = @admissionDate,
-        mother_name = @motherName, mother_phone = @motherPhone, mother_residence = @motherResidence,
-        father_name = @fatherName, father_phone = @fatherPhone, father_residence = @fatherResidence,
-        parent_email = @parentEmail,
-        photo_mime_type = CASE WHEN @photoCleared THEN '' WHEN @photoData IS NOT NULL THEN @photoMimeType ELSE photo_mime_type END,
-        photo_data = CASE WHEN @photoCleared THEN NULL WHEN @photoData IS NOT NULL THEN @photoData ELSE photo_data END,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = @id
-    `).run({
-      ...values,
-      photoMimeType: values.photo?.mimeType || '',
-      photoData: values.photo?.data || null,
-      id
-    });
-    return db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
-  }
-  const save = db.transaction(() => {
-    const result = db.prepare(`
-      INSERT INTO admissions (
-        application_no, first_name, last_name, other_names, gender, date_of_birth,
-        class_name, guardian_name, guardian_phone, address, school_year, admission_date,
-        mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
-        parent_email, photo_mime_type, photo_data
-      ) VALUES ('PENDING', @firstName, @lastName, @otherNames, @gender, @dateOfBirth,
-        @className, @guardianName, @guardianPhone, @address, @schoolYear, @admissionDate,
-        @motherName, @motherPhone, @motherResidence, @fatherName, @fatherPhone, @fatherResidence,
-        @parentEmail, @photoMimeType, @photoData)
-    `).run({
-      ...values,
-      photoMimeType: values.photo?.mimeType || '',
-      photoData: values.photo?.data || null
-    });
-    const id = Number(result.lastInsertRowid);
-    const applicationNo = `ADM-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
-    db.prepare('UPDATE admissions SET application_no = ? WHERE id = ?').run(applicationNo, id);
-    return id;
-  });
-  return db.prepare('SELECT * FROM admissions WHERE id = ?').get(save());
-}
-
-function setAdmissionStatus(db, input = {}) {
-  const id = positiveId(input.id, 'Application');
-  const status = input.status;
-  if (!['Pending', 'Accepted', 'Rejected'].includes(status)) fail('Admission status is invalid.');
-  const save = db.transaction(() => {
-    const admission = db.prepare('SELECT * FROM admissions WHERE id = ?').get(id);
-    if (!admission) fail('Admission application was not found.');
-    db.prepare("UPDATE admissions SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(status, id);
-    let studentId = db.prepare('SELECT id FROM students WHERE admission_id = ?').get(id)?.id;
-    if (status === 'Accepted' && !studentId) {
-      const result = db.prepare(`
-        INSERT INTO students (
-          admission_id, student_no, first_name, last_name, other_names, gender, date_of_birth,
-          class_name, guardian_name, guardian_phone, address, school_year, admission_date,
-          mother_name, mother_phone, mother_residence, father_name, father_phone, father_residence,
-          parent_email, photo_mime_type, photo_data
-        ) VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        id,
-        admission.first_name,
-        admission.last_name,
-        admission.other_names,
-        admission.gender,
-        admission.date_of_birth,
-        admission.class_name,
-        admission.guardian_name,
-        admission.guardian_phone,
-        admission.address,
-        admission.school_year,
-        admission.admission_date,
-        admission.mother_name,
-        admission.mother_phone,
-        admission.mother_residence,
-        admission.father_name,
-        admission.father_phone,
-        admission.father_residence,
-        admission.parent_email,
-        admission.photo_mime_type,
-        admission.photo_data
-      );
-      studentId = Number(result.lastInsertRowid);
-      db.prepare('UPDATE students SET student_no = ? WHERE id = ?')
-        .run(`9AS-${new Date().getFullYear()}-${String(studentId).padStart(5, '0')}`, studentId);
-    }
-    return { admission: db.prepare('SELECT * FROM admissions WHERE id = ?').get(id), studentId: studentId || null };
-  });
-  return save();
 }
 
 function studentRecord(row) {
@@ -892,7 +762,15 @@ function saveStudent(db, input = {}) {
       photoData: values.photo?.data || null
     });
     const id = Number(result.lastInsertRowid);
-    const studentNo = values.studentNo || `9AS-${new Date().getFullYear()}-${String(id).padStart(5, '0')}`;
+    const year = String(new Date().getFullYear());
+    const yearPrefix = `${year}02`;
+    const lastSequence = db.prepare(`
+      SELECT MAX(CAST(substr(student_no, 7, 4) AS INTEGER)) AS sequence
+      FROM students
+      WHERE student_no GLOB ?
+    `).get(`${yearPrefix}[0-9][0-9][0-9][0-9]`).sequence || 0;
+    if (lastSequence >= 9999) fail(`No more student index numbers are available for ${year}.`);
+    const studentNo = `${yearPrefix}${String(lastSequence + 1).padStart(4, '0')}`;
     db.prepare('UPDATE students SET student_no = ? WHERE id = ?').run(studentNo, id);
     return id;
   });
@@ -1945,7 +1823,6 @@ module.exports = {
   getTutorBook,
   getTutorPortal,
   getUserById,
-  listAdmissions,
   listAdmissionsAudit,
   listActiveStudents,
   listArchivedStudents,
@@ -1956,7 +1833,6 @@ module.exports = {
   publicUser,
   recordPayment,
   saveAcademicRecord,
-  saveAdmission,
   saveSchoolProfile,
   importStudents,
   recordAdmissionAudit,
@@ -1966,7 +1842,6 @@ module.exports = {
   saveSubject,
   saveTerm,
   saveTutorScore,
-  setAdmissionStatus,
   setSchoolLogos,
   setStudentDeleted,
   setStudentStatus,

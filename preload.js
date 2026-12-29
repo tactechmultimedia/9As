@@ -22,8 +22,6 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
     list: invoke('admissions:list'),
     listDeleted: invoke('admissions:list-deleted'),
     listAudit: invoke('admissions:list-audit'),
-    save: invoke('admissions:save'),
-    setStatus: invoke('admissions:set-status'),
     saveStudent: invoke('admissions:save-student'),
     setStudentStatus: invoke('admissions:set-student-status'),
     setStudentDeleted: invoke('admissions:set-student-deleted'),

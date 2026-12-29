@@ -5,7 +5,7 @@
 ## What is included
 
 - **First-run setup:** creates the local database, requires the registered school name, primary crest/logo, motto, ownership type, and school/GES code, then creates the first Super Admin account. Optional address, contact, headmaster, bursar, stamp, bank/Mobile Money, and TIN details can be skipped and completed later. School profile images are stored in SQLite; uploaded SVG logos/signatures/stamps are sanitized and converted to WebP. `assets/logo.png` is used for in-app branding and `assets/app.ico` is the high-contrast Windows app icon.
-- **Admissions:** register applicants with a photo and family/contact details, then accept or reject applications. Accepting an application copies those details and the photo into a student record with a unique student number.
+- **Admissions:** create student records directly with a photo and family/contact details, then manage the student directory, reports, imports, and archived records. Each new student receives a unique 10-digit index number in the `YYYY02NNNN` format (for example, `2026020001`).
 - **Students:** build custom student queries with selectable columns, class/status/year/gender filters, global search, sorting, and pagination; save private/shared queries, export CSV or printable PDF reports, view Super Admin statistics, and manage student records. Statuses include Active, Inactive, Complete, and Archived.
 - **Academics:** bulk-enter and edit class report sheets with 50-mark class and exam components, attendance, promotion, draft/published status, rankings, filters, CSV exports, printable report cards, class analytics, and deleted-record recovery. Manage JHS Mock 1–20 or custom mock results with marks out of 100, publishing, rankings, report cards, GES aggregate summaries, results sheets, exports, and recovery. The Exams dashboard is marked Coming soon. Existing subject score records are retained and displayed as legacy marks.
 - **Finance:** create student fee invoices, print bills with configured payment instructions, record dated cash/mobile-money/bank/cheque payments, track balances, and issue printable receipts with receipt numbers. Overpayments are rejected.
@@ -23,7 +23,7 @@ src/database.js          SQLite schema and forward-compatible migrations
 src/store.js             Validated local data operations
 renderer.js              Authentication, app shell, and portal routing
 portals/
-  admissions/             Application register
+  admissions/             Direct admission and student records
   students/               Student query builder, reports, and student records
   academics/              Academic Records, JHS Mocks, grading, terms, and subjects
   finance/                Invoices, payments, and receipts

@@ -155,52 +155,38 @@ test('authentication verifies the password and refuses inactive accounts', () =>
   db.close();
 });
 
-test('accepting an admission creates exactly one student and status can be restored', () => {
+test('student records receive unique 10-digit year-based index numbers on save', () => {
   const { db } = createStore();
-  const admission = store.saveAdmission(db, {
-    firstName: 'Ama-K',
-    lastName: 'Mensah',
-    className: 'Basic 4',
-    guardianName: 'Kojo Mensah',
-    guardianPhone: '0240000000',
-    motherName: 'Ama Mensah',
-    motherPhone: '0240000001',
-    motherResidence: 'Accra',
-    fatherName: 'Kojo Mensah',
-    fatherPhone: '0240000002',
-    fatherResidence: 'Tema',
-    parentEmail: 'parents@example.com',
-    photo: { name: 'student.png', data: logo }
+  assert.throws(() => store.saveStudent(db, {
+    firstName: 'Ama2', lastName: 'Mensah', className: 'Basic 4'
+  }), /First name may contain letters/);
+  const first = store.saveStudent(db, {
+    firstName: 'Ama', lastName: 'Mensah', className: 'Basic 4', studentNo: 'CUSTOM-ID'
   });
+  const second = store.saveStudent(db, {
+    firstName: 'Kojo', lastName: 'Owusu', className: 'Basic 3'
+  });
+  const prefix = `${new Date().getFullYear()}02`;
 
-  const firstDecision = store.setAdmissionStatus(db, { id: admission.id, status: 'Accepted' });
-  const secondDecision = store.setAdmissionStatus(db, { id: admission.id, status: 'Accepted' });
-  assert.equal(firstDecision.studentId, secondDecision.studentId);
-  assert.equal(store.listStudents(db).length, 1);
-  assert.match(store.listStudents(db)[0].student_no, /^9AS-\d{4}-\d{5}$/);
-  assert.equal(store.listStudents(db)[0].first_name, 'Ama-K');
-  assert.equal(store.listStudents(db)[0].mother_phone, '0240000001');
-  assert.equal(store.listStudents(db)[0].parent_email, 'parents@example.com');
-  assert.equal(store.listStudents(db)[0].photo, `data:image/png;base64,${Buffer.from(logo).toString('base64')}`);
-  assert.equal(store.setAdmissionStatus(db, { id: admission.id, status: 'Rejected' }).admission.status, 'Rejected');
+  assert.equal(first.student_no, `${prefix}0001`);
+  assert.equal(second.student_no, `${prefix}0002`);
+  assert.match(first.student_no, /^\d{10}$/);
+  assert.equal(new Set([first.student_no, second.student_no]).size, 2);
   db.close();
 });
 
-test('admission edits update pending details, while accepted applications must be edited as students', () => {
+test('student index allocation continues after existing current-year index numbers', () => {
   const { db } = createStore();
-  const application = store.saveAdmission(db, {
-    firstName: 'Ama', lastName: 'Mensah', className: 'Basic 4', guardianPhone: '0240000000'
+  const prefix = `${new Date().getFullYear()}02`;
+  db.prepare(`
+    INSERT INTO students (student_no, first_name, last_name, class_name)
+    VALUES (?, 'Legacy', 'Student', 'Basic 1')
+  `).run(`${prefix}0007`);
+
+  const student = store.saveStudent(db, {
+    firstName: 'Esi', lastName: 'Mensah', className: 'Basic 2'
   });
-  const updated = store.saveAdmission(db, {
-    id: application.id,
-    firstName: 'Ama-K', lastName: 'Mensah', className: 'Basic 5', guardianPhone: '0240000001'
-  });
-  assert.equal(updated.first_name, 'Ama-K');
-  assert.equal(updated.class_name, 'Basic 5');
-  store.setAdmissionStatus(db, { id: application.id, status: 'Accepted' });
-  assert.throws(() => store.saveAdmission(db, {
-    id: application.id, firstName: 'Ama', lastName: 'Mensah', className: 'Basic 5'
-  }), /Edit this learner from the student register/);
+  assert.equal(student.student_no, `${prefix}0008`);
   db.close();
 });
 

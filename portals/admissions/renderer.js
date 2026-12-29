@@ -3,7 +3,6 @@
   const pageSize = 12;
   const titles = {
     dashboard: 'Admissions dashboard',
-    applications: 'Applications',
     students: 'Student directory',
     reports: 'Admissions reports',
     deleted: 'Deleted records',
@@ -45,14 +44,13 @@
           ${navButton('backup', 'Database backup')}
         </div>
       </section>` : '';
-    return `${ui.heading(titles[state.view] || 'Admissions', 'Manage applications, student records, and admission activity.')}
+    return `${ui.heading(titles[state.view] || 'Admissions', 'Register students and manage their school records.')}
       <section class="admission-workspace">
         <nav class="admission-navigation" aria-label="Admissions workspace">
           <section class="admission-section">
             <h3>Admissions</h3>
             <div class="admission-nav-grid">
               ${navButton('dashboard', 'Dashboard')}
-              ${navButton('applications', 'Applications')}
               ${navButton('students', 'Student directory')}
               ${navButton('reports', 'Reports')}
             </div>
@@ -67,13 +65,14 @@
   }
 
   function dashboard(data, env) {
-    const active = data.students.filter((student) => !student.deleted_at && student.status === 'Active').length;
-    const inactive = data.students.filter((student) => !student.deleted_at && student.status === 'Inactive').length;
-    const pending = data.applications.filter((application) => application.status === 'Pending').length;
+    const currentStudents = data.students.filter((student) => !student.deleted_at);
+    const active = currentStudents.filter((student) => student.status === 'Active').length;
+    const inactive = currentStudents.filter((student) => student.status === 'Inactive').length;
+    const complete = currentStudents.filter((student) => student.status === 'Complete').length;
     const archived = Number(data.archivedCount) || (data.archivedStudents || []).length;
     const cards = [
       ['Active students', active, 'Currently enrolled learners', 'students'],
-      ['Pending applications', pending, 'Awaiting an admission decision', 'applications'],
+      ['Completed students', complete, 'Learners with completed records', 'students'],
       ['Inactive students', inactive, 'Learners marked inactive', 'students'],
       ['Archived records', archived, 'Records available for recovery', isAdmin(env) ? 'deleted' : 'students']
     ].filter((card) => card[0] !== 'Archived records' || isAdmin(env));
@@ -83,56 +82,15 @@
         </button>`).join('')}</section>
       <section class="admission-action-grid">
         <button class="admission-action-card primary" data-action="new-admission">
-          <strong>New application</strong><span>Register an applicant and capture family details.</span>
+          <strong>New admission</strong><span>Create a student record and capture family details.</span>
         </button>
-        <button class="admission-action-card" data-action="new-student">
-          <strong>Add student</strong><span>Create a student record directly in the directory.</span>
-        </button>
-        <button class="admission-action-card" data-action="admissions-view" data-view="applications">
-          <strong>Review applications</strong><span>Accept, reject, or update pending applications.</span>
+        <button class="admission-action-card" data-action="admissions-view" data-view="students">
+          <strong>Student directory</strong><span>Search, view, and update student records.</span>
         </button>
         <button class="admission-action-card" data-action="admissions-view" data-view="reports">
           <strong>View reports</strong><span>Filter, print, and export student records.</span>
         </button>
-      </section>
-      <section class="panel admission-recent">
-        <div class="panel-head"><div><h3>Recent applications</h3><p>${data.applications.length} recorded</p></div>
-          <button class="button secondary small" data-action="admissions-view" data-view="applications">All applications</button></div>
-        ${applicationTable(data.applications.slice(0, 6), env)}
       </section>`;
-  }
-
-  function applicationTable(applications, env) {
-    const rows = applications.length ? applications.map((row) => {
-      const name = `${row.first_name} ${row.other_names} ${row.last_name}`.replace(/\s+/g, ' ').trim();
-      return `<tr data-search="${ui.escape([
-        row.application_no, name, row.class_name, row.guardian_phone, row.parent_email
-      ].join(' ').toLowerCase())}">
-        <td><strong>${ui.escape(row.application_no)}</strong><span class="subtext">${ui.date(row.created_at)}</span></td>
-        <td>${row.photo ? `<img class="record-photo" src="${row.photo}" alt="">` : '<span class="record-photo-placeholder">—</span>'}</td>
-        <td>${ui.escape(name)}<span class="subtext">${ui.escape(row.gender || 'Gender not recorded')}</span></td>
-        <td>${ui.escape(row.class_name)}</td><td>${ui.escape(row.guardian_name || '—')}
-          <span class="subtext">${ui.escape(row.guardian_phone || '')}</span></td><td>${ui.badge(row.status)}</td>
-        <td><div class="row-actions">
-          ${row.status !== 'Accepted' ? `<button class="button secondary small" data-action="edit-admission" data-id="${row.id}">View / edit</button>`
-            : '<span class="muted">Manage in student directory</span>'}
-          ${row.status === 'Pending' ? `<button class="button small" data-action="admission-status" data-id="${row.id}" data-status="Accepted">Accept</button>
-            <button class="button danger small" data-action="admission-status" data-id="${row.id}" data-status="Rejected">Reject</button>` : ''}
-          ${row.status === 'Rejected' ? `<button class="button secondary small" data-action="admission-status" data-id="${row.id}" data-status="Pending">Reopen</button>` : ''}
-          ${row.status === 'Accepted' ? '<span class="muted">Enrolled</span>' : ''}
-        </div></td></tr>`;
-    }).join('') : ui.emptyRow(7, 'No applications yet', 'Add an applicant to begin the admissions register.');
-    return `<div class="table-wrap"><table><thead><tr><th>Application</th><th>Photo</th><th>Applicant</th>
-      <th>Applying for</th><th>Guardian</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  }
-
-  function applications(data) {
-    return `<div class="panel">
-      <div class="panel-head"><div><h3>Applications</h3><p>${data.applications.length} application${data.applications.length === 1 ? '' : 's'} recorded</p></div>
-        <div class="admission-toolbar"><input class="search-input" data-filter="applications" placeholder="Search applications" aria-label="Search applications">
-          <button class="button accent" data-action="new-admission">+ New application</button></div></div>
-      ${applicationTable(data.applications, data.env)}
-    </div>`;
   }
 
   function studentCard(student) {
@@ -174,10 +132,10 @@
         <div class="admission-toolbar">
           <input class="search-input" data-admission-search placeholder="Search name, student number, class, or contact" value="${ui.escape(state.studentSearch)}">
           <select class="search-input admission-status-select" data-student-status>
-            ${[['all', 'All students'], ['Active', 'Active'], ['Inactive', 'Inactive']].map(([value, label]) =>
+            ${[['all', 'All students'], ['Active', 'Active'], ['Inactive', 'Inactive'], ['Complete', 'Complete']].map(([value, label]) =>
               `<option value="${value}" ${state.studentStatus === value ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
-          <button class="button accent" data-action="new-student">+ Add student</button>
+          <button class="button accent" data-action="new-admission">+ New admission</button>
         </div></div>
       <div class="admission-student-grid">${cards}</div>
       <div class="admission-pagination"><span>Page ${state.studentPage} of ${pages}</span>
@@ -319,33 +277,15 @@
     </div>`;
   }
 
-  function openAdmission(env, record) {
-    const editing = Boolean(record);
-    const formData = {
-      ...record,
-      first_name: record?.first_name,
-      last_name: record?.last_name,
-      other_names: record?.other_names
-    };
-    ui.openModal(editing ? `Application ${record.application_no}` : 'New admission application',
-      `<form data-form="admission-save" data-portal="admissions">
-        <input type="hidden" name="id" value="${editing ? record.id : ''}">
-        <input type="hidden" name="applicationNo" value="${ui.escape(record?.application_no || '')}">
-        ${formFields(env.data, formData)}
-        <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
-          <button class="button" type="submit">${editing ? 'Save changes' : 'Save application'}</button></div>
-      </form>`, true);
-  }
-
   function openStudentForm(env, student) {
-    ui.openModal(student ? `Edit ${fullName(student)}` : 'Add student',
+    ui.openModal(student ? `Edit ${fullName(student)}` : 'New admission',
       `<form data-form="student-save" data-portal="admissions">
         <input type="hidden" name="id" value="${student?.id || ''}">
         <input type="hidden" name="studentNo" value="${ui.escape(student?.student_no || '')}">
         ${formFields(env.data, student || {})}
         ${student ? ui.selectField('Student status', 'status', ['Active', 'Inactive', 'Complete'], student.status) : ''}
         <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
-          <button class="button" type="submit">${student ? 'Save changes' : 'Add student'}</button></div>
+          <button class="button" type="submit">${student ? 'Save changes' : 'Save student record'}</button></div>
       </form>`, true);
   }
 
@@ -387,7 +327,6 @@
     state.env = env;
     let content;
     switch (state.view) {
-      case 'applications': content = applications({ ...data, env }); break;
       case 'students': content = studentDirectory(data); break;
       case 'reports': content = reports(data); break;
       case 'deleted': content = deletedRecords(data); break;
@@ -478,19 +417,11 @@
   }
 
   async function submit(form, values, env) {
-    if (form.dataset.form === 'admission-save') {
-      values.photo = await env.readImage(form.elements.photo.files[0]);
-      await env.call(window.nineAs.admissions.save, values);
-      env.closeModal();
-      env.notify(values.id ? 'Application updated.' : 'Admission application saved.');
-      await env.reload('admissions');
-      return true;
-    }
     if (form.dataset.form === 'student-save') {
       values.photo = await env.readImage(form.elements.photo.files[0]);
-      await env.call(window.nineAs.admissions.saveStudent, values);
+      const student = await env.call(window.nineAs.admissions.saveStudent, values);
       env.closeModal();
-      env.notify(values.id ? 'Student profile updated.' : 'Student record added.');
+      env.notify(values.id ? 'Student profile updated.' : `Student admitted. Index number: ${student.student_no}.`);
       await env.reload('admissions');
       return true;
     }
@@ -575,23 +506,6 @@
       return true;
     }
     if (action === 'new-admission') {
-      openAdmission(env);
-      return true;
-    }
-    if (action === 'edit-admission') {
-      const record = env.data.applications.find((application) => application.id === Number(target.dataset.id));
-      if (!record) throw new Error('Application was not found.');
-      openAdmission(env, record);
-      return true;
-    }
-    if (action === 'admission-status') {
-      if (target.dataset.status === 'Accepted' && !window.confirm('Accept this application and create a student record?')) return true;
-      await env.call(window.nineAs.admissions.setStatus, { id: target.dataset.id, status: target.dataset.status });
-      env.notify(target.dataset.status === 'Accepted' ? 'Application accepted and student enrolled.' : `Application ${target.dataset.status.toLowerCase()}.`);
-      await env.reload('admissions');
-      return true;
-    }
-    if (action === 'new-student') {
       openStudentForm(env);
       return true;
     }

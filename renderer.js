@@ -1,5 +1,5 @@
 const PORTALS = [
-  { id: 'admissions', label: 'Admissions', icon: 'AD', description: 'Review applications and admit new learners.' },
+  { id: 'admissions', label: 'Admissions', icon: 'AD', description: 'Register new students and manage their records.' },
   { id: 'students', label: 'Students', icon: 'ST', description: 'Maintain student profiles and class records.' },
   { id: 'academics', label: 'Academics', icon: 'AC', description: 'Configure terms, subjects, and academic records.' },
   { id: 'finance', label: 'Finance', icon: 'FI', description: 'Issue receipts and track school fees.' },
@@ -258,8 +258,8 @@ function applyLicenseRestrictions() {
     });
   });
   const writeActions = new Set([
-    'admission-status', 'new-admission', 'edit-student', 'student-status', 'student-delete',
-    'new-student', 'restore-student', 'import-confirm', 'edit-term', 'edit-subject', 'new-invoice', 'record-payment',
+    'new-admission', 'edit-student', 'student-status', 'student-delete',
+    'restore-student', 'import-confirm', 'edit-term', 'edit-subject', 'new-invoice', 'record-payment',
     'tutor-book-status', 'toggle-user'
   ]);
   appRoot.querySelectorAll('button[data-action]').forEach((button) => {
@@ -303,7 +303,7 @@ function renderShell(content) {
 function renderDashboard(data) {
   const metrics = [
     ['students', 'Active students', 'Currently enrolled learners'],
-    ['pendingAdmissions', 'Pending applications', 'Awaiting an admission decision'],
+    ['admissionStudents', 'Student records', 'Registered student records'],
     ['outstandingFees', 'Fees outstanding', 'Unpaid balance across invoices'],
     ['openTutorBooks', 'Open tutor books', 'Available for mark entry'],
     ['subjects', 'Subjects', 'Configured academic subjects'],
