@@ -6,14 +6,38 @@ const vm = require('node:vm');
 const grades = require('../portals/academics/grading');
 
 function loadPortals() {
-  const context = vm.createContext({ window: {} });
+  const modalRoot = { innerHTML: '', querySelector: () => null };
+  const context = vm.createContext({
+    window: {},
+    document: { getElementById: () => modalRoot }
+  });
   const source = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   vm.runInContext(source('portals/shared/ui.js'), context);
   vm.runInContext(source('portals/academics/grading.js'), context);
   for (const portal of ['admissions', 'students', 'academics', 'finance', 'tutors', 'administrator']) {
     vm.runInContext(source(`portals/${portal}/renderer.js`), context);
   }
-  context.window.nineAs = { admissions: { listDeleted: () => [], listAudit: () => [] } };
+  context.window.nineAs = {
+    admissions: { listDeleted: () => [], listAudit: () => [] },
+    academics: { importTutorScores: async () => ({}) },
+    tutors: {
+      getBook: async () => ({
+        book: {
+          id: 1, book_type: 'assessment', school_year: '2026/2027',
+          term: 'First Term', class_name: 'Basic 1', status: 'Open'
+        },
+        students: [{
+          id: 1, student_no: '2026020001', first_name: 'Ama', last_name: 'Owusu', class_name: 'Basic 1'
+        }],
+        subjects: [{ id: 1, name: 'English', code: 'ENG', class_level: 'Basic 1' }],
+        scores: []
+      }),
+      createBook: async () => ({}),
+      setBookStatus: async () => ({}),
+      saveScores: async () => []
+    }
+  };
+  context.window.NineAsPortals.testModalRoot = modalRoot;
   return context.window.NineAsPortals;
 }
 
@@ -55,7 +79,7 @@ test('each isolated portal renderer produces its own page and local workflow', (
     students: 'Query Builder',
     academics: 'Academic records',
     finance: 'Payments and receipts',
-    tutors: 'Create a book',
+    tutors: 'Assessments',
     administrator: 'School Profile'
   };
 
@@ -67,6 +91,63 @@ test('each isolated portal renderer produces its own page and local workflow', (
     const markup = portals[portalName].render(environment.data, environment);
     assert.match(markup, new RegExp(expectedContent, 'i'), `${portalName} page renders its own content`);
   }
+});
+
+test('Tutors follows SMS book, class, subject, and marks-sheet steps with role-limited controls', async () => {
+  const tutors = loadPortals().tutors;
+  const data = {
+    books: [{
+      id: 1, book_type: 'assessment', school_year: '2026/2027', term: 'First Term',
+      class_name: 'Basic 1', status: 'Open', student_count: 1, score_count: 0
+    }],
+    classes: ['Basic 1'],
+    students: [{
+      id: 1, student_no: '2026020001', first_name: 'Ama', last_name: 'Owusu', class_name: 'Basic 1'
+    }],
+    subjects: [{ id: 1, name: 'English', code: 'ENG', class_level: 'Basic 1' }]
+  };
+  const admin = {
+    data, user: { id: 1, role: 'super_admin' }, render() {},
+    call: async (operation, ...args) => operation(...args)
+  };
+
+  tutors.render(data, admin);
+  await tutors.click('tutor-books', { dataset: { type: 'assessment' } }, admin);
+  const books = tutors.render(data, admin);
+  assert.match(books, /Create New Assessment Book/);
+  assert.match(books, /tutor-assessment-book-grid/);
+  assert.match(books, /Search books by term, year, or class/);
+  const bookCards = [
+    { dataset: { search: 'first term basic 1' }, hidden: false },
+    { dataset: { search: 'second term jhs 1' }, hidden: false }
+  ];
+  const bookGrid = { querySelectorAll: () => bookCards };
+  const bookFilter = {
+    dataset: { filter: 'tutor-assessment-books' }, value: 'basic',
+    closest: () => bookGrid
+  };
+  tutors.input({ target: { closest: () => bookFilter } });
+  assert.deepEqual(bookCards.map((card) => card.hidden), [false, true]);
+  await tutors.click('tutor-book-open', { dataset: { id: '1' } }, admin);
+  const subjects = tutors.render(data, admin);
+  assert.match(subjects, /Select Subject/);
+  assert.match(subjects, /tutor-assessment-context/);
+  assert.match(subjects, /Search subjects/);
+  assert.match(subjects, /English/);
+  await tutors.click('tutor-subject-open', { dataset: { id: '1' } }, admin);
+  const sheet = tutors.render(data, admin);
+  for (const text of ['CAT 1', 'CAT 2', 'Group work', 'Project work', 'Class score / 50', 'Save marks',
+    'Assessment Scores', 'Open · Editable', 'Completed', 'Not Started']) {
+    assert.match(sheet, new RegExp(text));
+  }
+
+  const staff = {
+    ...admin, user: { id: 2, role: 'staff' }
+  };
+  await tutors.click('tutor-books', { dataset: { type: 'assessment' } }, staff);
+  const staffMarkup = tutors.render(data, staff);
+  assert.doesNotMatch(staffMarkup, /data-form="tutor-book"/);
+  assert.doesNotMatch(staffMarkup, /data-action="tutor-book-status"/);
 });
 
 test('academic grading follows the preschool, Basic, JHS, and aggregate scales', () => {
@@ -85,14 +166,137 @@ test('academic grading follows the preschool, Basic, JHS, and aggregate scales',
   assert.equal(grades.calculateJhsAggregate([{ subjectName: 'English Language', score: 90 }]), null);
 });
 
-test('Academics keeps the Exams dashboard explicitly marked as coming soon', async () => {
-  const academics = loadPortals().academics;
-  const environment = { data: {
-    classes: ['JHS 1'], students: [], terms: [], subjects: [], records: [],
+test('Academic Records creation imports matching Tutors scores into the class and exam fields', async () => {
+  const portals = loadPortals();
+  const data = {
+    classes: ['Basic 1'],
+    terms: [{ name: 'Term 1', school_year: '2026/2027', is_current: true }],
+    subjects: [{ id: 1, name: 'English Language', code: 'ENG', class_level: 'Basic 1' }],
+    students: [{
+      id: 1, student_no: '2026020001', first_name: 'Ama', last_name: 'Owusu',
+      class_name: 'Basic 1', status: 'Active'
+    }],
     recordSheets: [], mockRecords: [], schoolProfile: {}, logos: {}
-  }, render() {} };
+  };
+  const environment = {
+    data,
+    render() {},
+    notify(message, type) { this.notifications.push({ message, type }); },
+    notifications: [],
+    async call(_operation, input) {
+      assert.equal(input.className, 'Basic 1');
+      assert.equal(input.schoolYear, '2026/2027');
+      assert.equal(input.term, 'Term 1');
+      return {
+        assessmentBookFound: true,
+        examBookFound: true,
+        unmatchedStudentCount: 0,
+        partialAssessmentCount: 0,
+        scores: [{
+          studentId: 1, subjectId: 1, subjectName: 'English Language',
+          assessmentComponents: 4, classScore: 42, examScore: 35
+        }]
+      };
+    }
+  };
+  await portals.academics.click('create-record', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /Import Tutors scores/);
+
+  const classMark = { value: '' };
+  const examMark = { value: '' };
+  const subjectRow = {
+    dataset: { subjectName: 'English Language' },
+    querySelector(selector) {
+      return selector.includes('classScore') ? classMark : examMark;
+    }
+  };
+  const studentGroup = {
+    dataset: { entryStudent: '1' },
+    querySelectorAll: () => [subjectRow]
+  };
+  const form = {
+    elements: {
+      className: { value: 'Basic 1' },
+      schoolYear: { value: '2026/2027' },
+      term: { value: 'Term 1' }
+    },
+    querySelectorAll(selector) {
+      if (selector.includes('data-mark-field')) return [classMark, examMark];
+      if (selector === '[data-entry-student]') return [studentGroup];
+      return [];
+    }
+  };
+  await portals.academics.click('import-tutor-scores', { closest: () => form }, environment);
+  assert.equal(classMark.value, '42');
+  assert.equal(examMark.value, '35');
+  assert.match(environment.notifications[0].message, /Imported 1 class score\(s\) and 1 exam score\(s\)/);
+});
+
+test('Exams mirrors Academic Records with raw marks and imports unscaled Tutors Exam scores', async () => {
+  const portals = loadPortals();
+  const academics = portals.academics;
+  const data = {
+    classes: ['Basic 1'], students: [{
+      id: 1, student_no: '2026020001', first_name: 'Ama', last_name: 'Owusu',
+      class_name: 'Basic 1', status: 'Active'
+    }],
+    terms: [{ name: 'Term 1', school_year: '2026/2027', is_current: true }],
+    subjects: [{ id: 1, name: 'English Language', code: 'ENG', class_level: 'Basic 1' }],
+    recordSheets: [], examRecordSheets: [], mockRecords: [], schoolProfile: { schoolName: 'Sample School' }, logos: {}
+  };
+  const environment = {
+    data, render() {}, notifications: [],
+    notify(message, type) { this.notifications.push({ message, type }); },
+    async call(_operation, input) {
+      assert.equal(input.className, 'Basic 1');
+      assert.equal(input.schoolYear, '2026/2027');
+      assert.equal(input.term, 'Term 1');
+      return {
+        bookFound: true,
+        unmatchedStudentCount: 0,
+        scores: [{ studentId: 1, subjectId: 1, subjectName: 'English Language', score: 83 }]
+      };
+    }
+  };
   await academics.click('academics-view', { dataset: { view: 'exams' } }, environment);
-  assert.match(academics.render(environment.data, environment), /Exams dashboard · Coming soon/);
+  const markup = academics.render(data, environment);
+  assert.match(markup, /Examination records/);
+  assert.match(markup, /raw exam marks out of 100/);
+  assert.doesNotMatch(markup, /Coming soon/);
+  await academics.click('academic-exam-view', { dataset: { view: 'analytics' } }, environment);
+  assert.match(academics.render(data, environment), /Exam analytics/);
+  await academics.click('academic-exam-view', { dataset: { view: 'deleted' } }, environment);
+  assert.match(academics.render(data, environment), /Deleted exam records/);
+
+  await academics.click('create-exam-record', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /Import raw exam marks/);
+  assert.match(portals.testModalRoot.innerHTML, /Enter raw examination marks out of 100 only/);
+  assert.doesNotMatch(portals.testModalRoot.innerHTML, /Class score: 50/);
+
+  const rawMark = { value: '' };
+  const subjectRow = {
+    dataset: { subjectName: 'English Language' },
+    querySelector: () => rawMark
+  };
+  const studentGroup = {
+    dataset: { examStudent: '1' },
+    querySelectorAll: () => [subjectRow]
+  };
+  const form = {
+    elements: {
+      className: { value: 'Basic 1' },
+      schoolYear: { value: '2026/2027' },
+      term: { value: 'Term 1' }
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-exam-mark]') return [rawMark];
+      if (selector === '[data-exam-student]') return [studentGroup];
+      return [];
+    }
+  };
+  await academics.click('import-tutor-exam-scores', { closest: () => form }, environment);
+  assert.equal(rawMark.value, '83');
+  assert.match(environment.notifications[0].message, /Imported 1 raw exam mark\(s\) out of 100/);
 });
 
 test('Academic Records and Mocks views render query, analytics, report, and recovery sections', async () => {
@@ -107,6 +311,7 @@ test('Academic Records and Mocks views render query, analytics, report, and reco
       subjects: [{ subjectName: 'Mathematics', score: 80, maxScore: 100, classScore: 40, examScore: 40 }],
       totalScore: 80, maximumScore: 100, averageScore: 80, position: 1, totalStudents: 1
     }],
+    examRecordSheets: [],
     mockRecords: [{
       id: 1, student_id: 1, student_no: '9AS-2026-00001', first_name: 'Ama', last_name: 'Owusu',
       class_name: 'JHS 1', academic_year: '2026/2027', term: 'Term 1', mock_number: 1,
@@ -115,7 +320,7 @@ test('Academic Records and Mocks views render query, analytics, report, and reco
     }]
   };
   const environment = { data, render() {} };
-  for (const [view, expected] of [['records', 'Academic records'], ['mocks', 'Mock results'], ['exams', 'Coming soon']]) {
+  for (const [view, expected] of [['records', 'Academic records'], ['mocks', 'Mock results'], ['exams', 'Examination records']]) {
     await academics.click('academics-view', { dataset: { view } }, environment);
     assert.match(academics.render(data, environment), new RegExp(expected, 'i'));
   }

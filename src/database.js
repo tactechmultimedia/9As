@@ -192,6 +192,37 @@ function initializeDatabase(db) {
       UNIQUE (student_id, term_id)
     );
 
+    CREATE TABLE IF NOT EXISTS exam_records (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      term_id INTEGER NOT NULL REFERENCES academic_terms(id),
+      subject_id INTEGER NOT NULL REFERENCES subjects(id),
+      score REAL NOT NULL,
+      max_score REAL NOT NULL DEFAULT 100 CHECK (max_score = 100),
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_id, term_id, subject_id),
+      CHECK (score >= 0 AND score <= 100)
+    );
+
+    CREATE TABLE IF NOT EXISTS exam_record_sheets (
+      id INTEGER PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      term_id INTEGER NOT NULL REFERENCES academic_terms(id),
+      class_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+      days_attended INTEGER NOT NULL DEFAULT 0 CHECK (days_attended >= 0),
+      days_in_session INTEGER NOT NULL DEFAULT 0 CHECK (days_in_session >= 0),
+      promoted_to TEXT NOT NULL DEFAULT '',
+      vacation_date TEXT NOT NULL DEFAULT '',
+      next_term_begins TEXT NOT NULL DEFAULT '',
+      remarks TEXT NOT NULL DEFAULT '',
+      deleted_at TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_id, term_id)
+    );
+
     CREATE TABLE IF NOT EXISTS mock_records (
       id INTEGER PRIMARY KEY,
       student_id INTEGER NOT NULL REFERENCES students(id),
@@ -269,6 +300,9 @@ function initializeDatabase(db) {
     CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
     CREATE INDEX IF NOT EXISTS idx_academic_record_sheets_term
       ON academic_record_sheets(term_id, class_name, status, deleted_at);
+    CREATE INDEX IF NOT EXISTS idx_exam_records_term ON exam_records(term_id);
+    CREATE INDEX IF NOT EXISTS idx_exam_record_sheets_term
+      ON exam_record_sheets(term_id, class_name, status, deleted_at);
     CREATE INDEX IF NOT EXISTS idx_mock_records_group
       ON mock_records(class_name, academic_year, term, mock_key, deleted_at);
     CREATE INDEX IF NOT EXISTS idx_fee_invoices_student ON fee_invoices(student_id);

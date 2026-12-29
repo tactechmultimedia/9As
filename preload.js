@@ -42,12 +42,17 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   }),
   academics: Object.freeze({
     get: invoke('academics:get'),
+    importTutorScores: invoke('academics:import-tutor-scores'),
     saveTerm: invoke('academics:save-term'),
     saveSubject: invoke('academics:save-subject'),
     saveRecord: invoke('academics:save-record'),
     saveRecordSheets: invoke('academics:save-record-sheets'),
+    importTutorExamScores: invoke('academics:import-tutor-exam-scores'),
+    saveExamRecordSheets: invoke('academics:save-exam-record-sheets'),
     setRecordStatus: invoke('academics:set-record-status'),
     setRecordDeleted: invoke('academics:set-record-deleted'),
+    setExamRecordStatus: invoke('academics:set-exam-record-status'),
+    setExamRecordDeleted: invoke('academics:set-exam-record-deleted'),
     saveMocks: invoke('academics:save-mocks'),
     setMockStatus: invoke('academics:set-mock-status'),
     setMockDeleted: invoke('academics:set-mock-deleted'),
@@ -63,7 +68,8 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
     createBook: invoke('tutors:create-book'),
     setBookStatus: invoke('tutors:set-book-status'),
     getBook: invoke('tutors:get-book'),
-    saveScore: invoke('tutors:save-score')
+    saveScore: invoke('tutors:save-score'),
+    saveScores: invoke('tutors:save-scores')
   }),
   users: Object.freeze({
     list: invoke('users:list'),

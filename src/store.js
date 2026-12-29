@@ -968,6 +968,51 @@ function getAcademics(db) {
   }
   rankAcademicSheets(recordSheets);
 
+  const examRecordSheets = db.prepare(`
+    SELECT sh.*, s.student_no, s.first_name, s.other_names, s.last_name, s.gender, s.photo_data,
+      s.photo_mime_type, t.name AS term_name, t.school_year
+    FROM exam_record_sheets sh
+    JOIN students s ON s.id = sh.student_id
+    JOIN academic_terms t ON t.id = sh.term_id
+    ORDER BY t.school_year DESC, t.id DESC, sh.class_name COLLATE NOCASE,
+      s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE
+  `).all();
+  const examSubjects = db.prepare(`
+    SELECT r.*, sub.name AS subject_name, sub.code AS subject_code
+    FROM exam_records r
+    JOIN subjects sub ON sub.id = r.subject_id
+    ORDER BY sub.name COLLATE NOCASE
+  `).all();
+  const examSubjectsBySheet = new Map();
+  const examSheetByStudentAndTerm = new Map(examRecordSheets.map((sheet) => [
+    `${sheet.student_id}:${sheet.term_id}`, sheet
+  ]));
+  for (const subject of examSubjects) {
+    const sheet = examSheetByStudentAndTerm.get(`${subject.student_id}:${subject.term_id}`);
+    if (!sheet) continue;
+    if (!examSubjectsBySheet.has(sheet.id)) examSubjectsBySheet.set(sheet.id, []);
+    examSubjectsBySheet.get(sheet.id).push({
+      id: subject.id,
+      subjectId: subject.subject_id,
+      subjectName: subject.subject_name,
+      subjectCode: subject.subject_code,
+      score: subject.score,
+      maxScore: subject.max_score
+    });
+  }
+  for (const sheet of examRecordSheets) {
+    sheet.subjects = examSubjectsBySheet.get(sheet.id) || [];
+    sheet.totalScore = sheet.subjects.reduce((sum, subject) => sum + Number(subject.score), 0);
+    sheet.maximumScore = sheet.subjects.reduce((sum, subject) => sum + Number(subject.maxScore), 0);
+    sheet.averageScore = sheet.maximumScore
+      ? Math.round((sheet.totalScore / sheet.maximumScore) * 10000) / 100
+      : 0;
+    sheet.photo = imageDataUrl(sheet);
+    delete sheet.photo_data;
+    delete sheet.photo_mime_type;
+  }
+  rankAcademicSheets(examRecordSheets);
+
   const mockRecords = db.prepare(`
     SELECT m.*, s.student_no, s.first_name, s.other_names, s.last_name, s.gender, s.photo_data,
       s.photo_mime_type
@@ -993,6 +1038,7 @@ function getAcademics(db) {
     terms: db.prepare('SELECT * FROM academic_terms ORDER BY school_year DESC, id DESC').all(),
     subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all(),
     recordSheets,
+    examRecordSheets,
     mockRecords,
     schoolProfile: getSchoolProfile(db),
     logos: getSchoolBranding(db).logos,
@@ -1026,6 +1072,119 @@ function rankAcademicSheets(records) {
       record.totalStudents = group.length;
     });
   }
+}
+
+function importTutorScoresForAcademicRecord(db, input = {}) {
+  const className = requiredText(input.className, 'Class', 80);
+  const schoolYear = requiredText(input.schoolYear, 'School year', 20);
+  const term = requiredText(input.term, 'Term', 80);
+  if (!listSchoolClasses(db).some((name) => name.toLocaleLowerCase() === className.toLocaleLowerCase())) {
+    fail('Choose a class configured in the school.');
+  }
+
+  const books = db.prepare(`
+    SELECT * FROM tutor_books
+    WHERE book_type IN ('assessment', 'exam')
+      AND lower(trim(school_year)) = lower(trim(?))
+      AND lower(trim(term)) = lower(trim(?))
+      AND lower(trim(class_name)) = lower(trim(?))
+    ORDER BY book_type
+  `).all(schoolYear, term, className);
+  const booksByType = new Map();
+  for (const book of books) {
+    const matches = booksByType.get(book.book_type) || [];
+    matches.push(book);
+    booksByType.set(book.book_type, matches);
+  }
+  for (const [type, matches] of booksByType) {
+    if (matches.length > 1) {
+      fail(`More than one ${type} book matches ${className}, ${term}, ${schoolYear}.`);
+    }
+  }
+  if (!books.length) {
+    return {
+      assessmentBookFound: false,
+      examBookFound: false,
+      unmatchedStudentCount: 0,
+      partialAssessmentCount: 0,
+      scores: []
+    };
+  }
+
+  const eligibleStudents = new Set(db.prepare(`
+    SELECT id FROM students
+    WHERE lower(class_name) = lower(?) AND status = 'Active' AND deleted_at IS NULL
+  `).all(className).map((student) => student.id));
+  const bookIds = books.map((book) => book.id);
+  const placeholders = bookIds.map(() => '?').join(', ');
+  const sourceRows = db.prepare(`
+    SELECT r.student_id, r.subject_id, r.component, r.score, r.max_score,
+      sub.name AS subject_name, sub.class_level, b.book_type
+    FROM tutor_scores r
+    JOIN tutor_books b ON b.id = r.book_id
+    JOIN subjects sub ON sub.id = r.subject_id
+    WHERE b.id IN (${placeholders})
+    ORDER BY r.student_id, r.subject_id, r.component
+  `).all(...bookIds);
+  const unmatchedStudents = new Set();
+  const imported = new Map();
+  const assessmentMaxima = new Map([
+    ['CAT 1', 30], ['CAT 2', 30], ['Group work', 20], ['Project work', 20]
+  ]);
+
+  for (const row of sourceRows) {
+    if (!eligibleStudents.has(row.student_id)) {
+      unmatchedStudents.add(row.student_id);
+      continue;
+    }
+    if (row.class_level && row.class_level.toLocaleLowerCase() !== className.toLocaleLowerCase()) continue;
+    const key = `${row.student_id}:${row.subject_id}`;
+    if (!imported.has(key)) {
+      imported.set(key, {
+        studentId: row.student_id,
+        subjectId: row.subject_id,
+        subjectName: row.subject_name,
+        assessmentTotal: 0,
+        assessmentComponents: new Set(),
+        classScore: null,
+        examScore: null
+      });
+    }
+    const entry = imported.get(key);
+    if (row.book_type === 'assessment') {
+      const maximum = assessmentMaxima.get(row.component);
+      if (!maximum || Number(row.max_score) !== maximum
+        || !Number.isFinite(Number(row.score)) || Number(row.score) < 0 || Number(row.score) > maximum) {
+        fail(`Assessment marks for ${row.subject_name} contain an invalid component score.`);
+      }
+      entry.assessmentTotal += Number(row.score);
+      entry.assessmentComponents.add(row.component);
+    } else {
+      if (row.component !== 'Examination' || Number(row.max_score) !== 100
+        || !Number.isFinite(Number(row.score)) || Number(row.score) < 0 || Number(row.score) > 100) {
+        fail(`Exam marks for ${row.subject_name} contain an invalid score.`);
+      }
+      entry.examScore = Math.round(Number(row.score) / 2);
+    }
+  }
+
+  let partialAssessmentCount = 0;
+  const scores = [...imported.values()].map((entry) => {
+    if (entry.assessmentComponents.size) {
+      entry.classScore = Math.round(entry.assessmentTotal / 2);
+      if (entry.assessmentComponents.size < assessmentMaxima.size) partialAssessmentCount += 1;
+    }
+    delete entry.assessmentTotal;
+    entry.assessmentComponents = entry.assessmentComponents.size;
+    return entry;
+  });
+  return {
+    assessmentBookFound: booksByType.has('assessment'),
+    examBookFound: booksByType.has('exam'),
+    unmatchedStudentCount: unmatchedStudents.size,
+    partialAssessmentCount,
+    scores
+  };
 }
 
 function rankMockRecords(records) {
@@ -1195,7 +1354,6 @@ function saveAcademicRecordSheets(db, input = {}) {
       if (currentSheet && (!editingSheet || currentSheet.id !== editingSheet.id) && !input.overwriteExisting) {
         fail('An academic report already exists for a selected student and term. Confirm overwrite or edit the existing report.');
       }
-      let result;
       if (editingSheet) {
         const conflictingSheet = db.prepare(`
           SELECT id FROM academic_record_sheets WHERE student_id = ? AND term_id = ? AND id != ?
@@ -1291,6 +1449,178 @@ function saveAcademicRecordSheets(db, input = {}) {
   return save();
 }
 
+function importTutorExamScores(db, input = {}) {
+  const className = requiredText(input.className, 'Class', 80);
+  const schoolYear = requiredText(input.schoolYear, 'School year', 20);
+  const term = requiredText(input.term, 'Term', 80);
+  if (!listSchoolClasses(db).some((name) => name.toLocaleLowerCase() === className.toLocaleLowerCase())) {
+    fail('Choose a class configured in the school.');
+  }
+  const books = db.prepare(`
+    SELECT * FROM tutor_books
+    WHERE book_type = 'exam'
+      AND lower(trim(school_year)) = lower(trim(?))
+      AND lower(trim(term)) = lower(trim(?))
+      AND lower(trim(class_name)) = lower(trim(?))
+  `).all(schoolYear, term, className);
+  if (books.length > 1) fail(`More than one exam book matches ${className}, ${term}, ${schoolYear}.`);
+  if (!books.length) return { bookFound: false, unmatchedStudentCount: 0, scores: [] };
+
+  const eligibleStudents = new Set(db.prepare(`
+    SELECT id FROM students
+    WHERE lower(class_name) = lower(?) AND status = 'Active' AND deleted_at IS NULL
+  `).all(className).map((student) => student.id));
+  const rows = db.prepare(`
+    SELECT r.student_id, r.subject_id, r.component, r.score, r.max_score,
+      sub.name AS subject_name, sub.class_level
+    FROM tutor_scores r
+    JOIN subjects sub ON sub.id = r.subject_id
+    WHERE r.book_id = ?
+    ORDER BY r.student_id, r.subject_id
+  `).all(books[0].id);
+  const unmatchedStudents = new Set();
+  const scores = [];
+  for (const row of rows) {
+    if (!eligibleStudents.has(row.student_id)) {
+      unmatchedStudents.add(row.student_id);
+      continue;
+    }
+    if (row.class_level && row.class_level.toLocaleLowerCase() !== className.toLocaleLowerCase()) continue;
+    if (row.component !== 'Examination' || Number(row.max_score) !== 100
+      || !Number.isFinite(Number(row.score)) || Number(row.score) < 0 || Number(row.score) > 100) {
+      fail(`Exam marks for ${row.subject_name} contain an invalid raw score.`);
+    }
+    scores.push({
+      studentId: row.student_id,
+      subjectId: row.subject_id,
+      subjectName: row.subject_name,
+      score: Number(row.score)
+    });
+  }
+  return { bookFound: true, unmatchedStudentCount: unmatchedStudents.size, scores };
+}
+
+function saveExamRecordSheets(db, input = {}) {
+  const className = requiredText(input.className, 'Class', 80);
+  const schoolYear = requiredText(input.schoolYear, 'School year', 20);
+  const termName = requiredText(input.term, 'Term', 80);
+  const status = input.status === 'published' ? 'published' : input.status === 'draft' || !input.status
+    ? 'draft' : fail('Exam record status is invalid.');
+  const daysInSession = input.daysInSession === '' || input.daysInSession == null ? 0 : Number(input.daysInSession);
+  if (!Number.isInteger(daysInSession) || daysInSession < 0 || daysInSession > 366) {
+    fail('Days in session must be a whole number between zero and 366.');
+  }
+  if (!Array.isArray(input.students) || !input.students.length || input.students.length > 500) {
+    fail('Select at least one student; an exam entry cannot exceed 500 students.');
+  }
+  const studentIds = input.students.map((entry) => positiveId(entry.studentId, 'Student'));
+  if (new Set(studentIds).size !== studentIds.length) fail('A student is listed more than once.');
+  const vacationDate = dateValue(input.vacationDate, 'Vacation date');
+  const nextTermBegins = dateValue(input.nextTermBegins, 'Next term date');
+
+  const save = db.transaction(() => {
+    const termId = ensureAcademicTerm(db, termName, schoolYear);
+    const activeClass = db.prepare("SELECT 1 FROM students WHERE class_name = ? COLLATE NOCASE LIMIT 1").get(className);
+    if (!listSchoolClasses(db).some((item) => item.toLowerCase() === className.toLowerCase()) && !activeClass) {
+      fail('Select a class configured in the school setup.');
+    }
+    const editingSheet = input.id ? db.prepare('SELECT * FROM exam_record_sheets WHERE id = ?')
+      .get(positiveId(input.id, 'Exam record')) : null;
+    if (input.id && !editingSheet) fail('Exam record was not found.');
+    if (editingSheet && (input.students.length !== 1
+      || Number(input.students[0].studentId) !== editingSheet.student_id)) {
+      fail('An existing exam report can only be edited for its original student.');
+    }
+
+    for (const entry of input.students) {
+      const studentId = positiveId(entry.studentId, 'Student');
+      const daysAttended = entry.daysAttended === '' || entry.daysAttended == null ? 0 : Number(entry.daysAttended);
+      if (!Number.isInteger(daysAttended) || daysAttended < 0 || daysAttended > daysInSession) {
+        fail('Days attended must be a whole number between zero and days in session.');
+      }
+      const promotedTo = optionalText(entry.promotedTo, 'Promoted to', 80);
+      const remarks = optionalText(entry.remarks, 'Remarks', 1000);
+      const student = db.prepare('SELECT id, class_name, status FROM students WHERE id = ? AND deleted_at IS NULL')
+        .get(studentId);
+      if (!student) fail('One or more selected students are no longer available.');
+      if (!editingSheet && student.status !== 'Active') fail('Only active students may be added to new exam reports.');
+      if (!editingSheet && student.class_name.toLowerCase() !== className.toLowerCase()) {
+        fail('Each selected student must belong to the chosen class.');
+      }
+      const currentSheet = db.prepare(`
+        SELECT id FROM exam_record_sheets WHERE student_id = ? AND term_id = ?
+      `).get(studentId, termId);
+      if (currentSheet && (!editingSheet || currentSheet.id !== editingSheet.id) && !input.overwriteExisting) {
+        fail('An exam report already exists for a selected student and term. Confirm overwrite or edit the existing report.');
+      }
+      if (editingSheet) {
+        const conflictingSheet = db.prepare(`
+          SELECT id FROM exam_record_sheets WHERE student_id = ? AND term_id = ? AND id != ?
+        `).get(studentId, termId, editingSheet.id);
+        if (conflictingSheet) fail('This student already has an exam report for the selected term.');
+        if (editingSheet.term_id !== termId) {
+          db.prepare('DELETE FROM exam_records WHERE student_id = ? AND term_id = ?').run(studentId, termId);
+          db.prepare('UPDATE exam_records SET term_id = ? WHERE student_id = ? AND term_id = ?')
+            .run(termId, studentId, editingSheet.term_id);
+        }
+        db.prepare(`
+          UPDATE exam_record_sheets SET
+            term_id = ?, class_name = ?, status = ?, days_attended = ?, days_in_session = ?,
+            promoted_to = ?, vacation_date = ?, next_term_begins = ?, remarks = ?,
+            deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(termId, className, status, daysAttended, daysInSession, promotedTo,
+          vacationDate, nextTermBegins, remarks, editingSheet.id);
+      } else {
+        db.prepare(`
+          INSERT INTO exam_record_sheets
+            (student_id, term_id, class_name, status, days_attended, days_in_session,
+             promoted_to, vacation_date, next_term_begins, remarks, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT (student_id, term_id) DO UPDATE SET
+            class_name = excluded.class_name, status = excluded.status,
+            days_attended = excluded.days_attended, days_in_session = excluded.days_in_session,
+            promoted_to = excluded.promoted_to, vacation_date = excluded.vacation_date,
+            next_term_begins = excluded.next_term_begins, remarks = excluded.remarks,
+            deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+        `).run(studentId, termId, className, status, daysAttended, daysInSession,
+          promotedTo, vacationDate, nextTermBegins, remarks);
+      }
+
+      if (!Array.isArray(entry.subjects) || !entry.subjects.length || entry.subjects.length > 100) {
+        fail('Each exam report must include at least one subject and no more than 100 subjects.');
+      }
+      const seenSubjectNames = new Set();
+      const subjects = entry.subjects.map((item) => {
+        const subjectName = requiredText(item.subjectName, 'Subject name', 100);
+        const subjectKey = subjectName.toLocaleLowerCase();
+        if (seenSubjectNames.has(subjectKey)) fail('An exam subject is listed more than once.');
+        seenSubjectNames.add(subjectKey);
+        const score = item.score === '' || item.score == null ? null : Number(item.score);
+        if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) {
+          fail(`${subjectName}: raw exam marks must be between 0 and 100.`);
+        }
+        return { subjectName, score };
+      });
+      if (!subjects.some((subject) => subject.score !== null)) {
+        fail('Enter at least one raw exam mark per student.');
+      }
+
+      db.prepare('DELETE FROM exam_records WHERE student_id = ? AND term_id = ?').run(studentId, termId);
+      for (const subject of subjects) {
+        if (subject.score === null) continue;
+        const subjectId = ensureAcademicSubject(db, subject.subjectName, className);
+        db.prepare(`
+          INSERT INTO exam_records (student_id, term_id, subject_id, score, max_score, updated_at)
+          VALUES (?, ?, ?, ?, 100, CURRENT_TIMESTAMP)
+        `).run(studentId, termId, subjectId, subject.score);
+      }
+    }
+    return { termId, saved: studentIds.length };
+  });
+  return save();
+}
+
 function setAcademicRecordStatus(db, input = {}) {
   const id = positiveId(input.id, 'Academic record');
   const status = input.status;
@@ -1309,6 +1639,27 @@ function setAcademicRecordDeleted(db, input = {}) {
     UPDATE academic_record_sheets SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `).run(deleted ? new Date().toISOString() : null, id);
   if (result.changes === 0) fail('Academic record was not found.');
+  return { id, deleted };
+}
+
+function setExamRecordStatus(db, input = {}) {
+  const id = positiveId(input.id, 'Exam record');
+  const status = input.status;
+  if (!['draft', 'published'].includes(status)) fail('Exam record status is invalid.');
+  const result = db.prepare(`
+    UPDATE exam_record_sheets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(status, id);
+  if (result.changes === 0) fail('Exam record was not found.');
+  return { id, status };
+}
+
+function setExamRecordDeleted(db, input = {}) {
+  const id = positiveId(input.id, 'Exam record');
+  const deleted = Boolean(input.deleted);
+  const result = db.prepare(`
+    UPDATE exam_record_sheets SET deleted_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `).run(deleted ? new Date().toISOString() : null, id);
+  if (result.changes === 0) fail('Exam record was not found.');
   return { id, deleted };
 }
 
@@ -1473,6 +1824,7 @@ function validateAssignments(db, input = {}, actorRole) {
 function createTutorBook(db, actor, input = {}) {
   const bookType = input.bookType;
   if (!['assessment', 'exam', 'mock'].includes(bookType)) fail('Book type is invalid.');
+  if (actor.role !== 'super_admin') fail('Only the Super Admin can create tutor books.');
   const schoolYear = requiredText(input.schoolYear, 'Academic year', 20);
   const term = requiredText(input.term, 'Term', 50);
   const mockNumber = bookType === 'mock' ? requiredText(input.mockNumber, 'Mock number', 40) : '';
@@ -1491,6 +1843,7 @@ function createTutorBook(db, actor, input = {}) {
 function setTutorBookStatus(db, actor, input = {}) {
   const id = positiveId(input.id, 'Book');
   if (!['Open', 'Closed', 'Archived'].includes(input.status)) fail('Book status is invalid.');
+  if (actor.role !== 'super_admin') fail('Only the Super Admin can change tutor book status.');
   const book = db.prepare('SELECT class_name FROM tutor_books WHERE id = ?').get(id);
   if (!book) fail('Book was not found.');
   if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
@@ -1542,19 +1895,23 @@ function saveTutorScore(db, actor, input = {}) {
     SELECT id FROM students WHERE id = ? AND class_name = ? AND status = 'Active' AND deleted_at IS NULL
   `).get(studentId, book.class_name);
   if (!student) fail('Choose an active student from this book’s class.');
-  const subject = db.prepare('SELECT id, code FROM subjects WHERE id = ?').get(subjectId);
+  const subject = db.prepare('SELECT id, code, class_level FROM subjects WHERE id = ?').get(subjectId);
   if (!subject) fail('Subject was not found.');
+  if (subject.class_level && subject.class_level.toLocaleLowerCase() !== book.class_name.toLocaleLowerCase()) {
+    fail('Choose a subject assigned to this class.');
+  }
   if (actor.role === 'staff' && !actor.assignedSubjects.includes(subject.code)) {
     fail('You are not assigned to this subject.');
   }
   const components = book.book_type === 'assessment'
-    ? ['CAT 1', 'CAT 2', 'Group work', 'Project work']
-    : [book.book_type === 'exam' ? 'Examination' : 'Mock'];
+    ? { 'CAT 1': 30, 'CAT 2': 30, 'Group work': 20, 'Project work': 20 }
+    : { [book.book_type === 'exam' ? 'Examination' : 'Mock']: 100 };
   const component = requiredText(input.component, 'Assessment component', 40);
-  if (!components.includes(component)) fail('Assessment component is not valid for this book.');
+  if (!Object.hasOwn(components, component)) fail('Assessment component is not valid for this book.');
   const score = Number(input.score);
   const maxScore = Number(input.maxScore);
-  if (!Number.isFinite(score) || !Number.isFinite(maxScore) || maxScore <= 0 || score < 0 || score > maxScore) {
+  if (maxScore !== components[component]
+    || !Number.isFinite(score) || score < 0 || score > maxScore) {
     fail('Score must be between zero and the maximum score.');
   }
   const id = Number(db.prepare(`
@@ -1565,6 +1922,58 @@ function saveTutorScore(db, actor, input = {}) {
     RETURNING id
   `).get(bookId, studentId, subjectId, component, score, maxScore).id);
   return db.prepare('SELECT * FROM tutor_scores WHERE id = ?').get(id);
+}
+
+function saveTutorScores(db, actor, input = {}) {
+  if (!Array.isArray(input.scores) || input.scores.length === 0 || input.scores.length > 5000
+    || input.scores.some((score) => !score || typeof score !== 'object' || Array.isArray(score))) {
+    fail('Enter between 1 and 5000 marks per save.');
+  }
+  const keys = new Set();
+  const save = db.transaction(() => {
+    let saved = 0;
+    let cleared = 0;
+    for (const score of input.scores) {
+      const key = `${score.studentId}:${score.subjectId}:${score.component}`;
+      if (keys.has(key)) fail('A student mark was included more than once.');
+      keys.add(key);
+      if (score.score !== null && score.score !== '') {
+        saveTutorScore(db, actor, { ...score, bookId: input.bookId });
+        saved += 1;
+        continue;
+      }
+
+      const bookId = positiveId(input.bookId, 'Book');
+      const studentId = positiveId(score.studentId, 'Student');
+      const subjectId = positiveId(score.subjectId, 'Subject');
+      const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(bookId);
+      if (!book || book.status !== 'Open') fail('Only open books can be updated.');
+      if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+        fail('You are not assigned to this class.');
+      }
+      const student = db.prepare(`
+        SELECT id FROM students WHERE id = ? AND class_name = ? AND status = 'Active' AND deleted_at IS NULL
+      `).get(studentId, book.class_name);
+      if (!student) fail('Choose an active student from this book’s class.');
+      const subject = db.prepare('SELECT code, class_level FROM subjects WHERE id = ?').get(subjectId);
+      if (!subject) fail('Subject was not found.');
+      if (subject.class_level && subject.class_level.toLocaleLowerCase() !== book.class_name.toLocaleLowerCase()) {
+        fail('Choose a subject assigned to this class.');
+      }
+      if (actor.role === 'staff' && !actor.assignedSubjects.includes(subject.code)) {
+        fail('You are not assigned to this subject.');
+      }
+      const components = book.book_type === 'assessment'
+        ? ['CAT 1', 'CAT 2', 'Group work', 'Project work']
+        : [book.book_type === 'exam' ? 'Examination' : 'Mock'];
+      const component = requiredText(score.component, 'Assessment component', 40);
+      if (!components.includes(component)) fail('Assessment component is not valid for this book.');
+      cleared += db.prepare('DELETE FROM tutor_scores WHERE book_id = ? AND student_id = ? AND subject_id = ? AND component = ?')
+        .run(bookId, studentId, subjectId, component).changes;
+    }
+    return { saved, cleared };
+  });
+  return save();
 }
 
 function getFinance(db) {
@@ -1803,9 +2212,14 @@ module.exports = {
   createInvoice,
   createUser,
   getAcademics,
+  importTutorExamScores,
+  importTutorScoresForAcademicRecord,
   getAdministratorData,
   getBootstrapStatus,
   getDashboard,
+  saveExamRecordSheets,
+  setExamRecordStatus,
+  setExamRecordDeleted,
   saveAcademicRecordSheets,
   setAcademicRecordStatus,
   setAcademicRecordDeleted,
@@ -1842,6 +2256,7 @@ module.exports = {
   saveSubject,
   saveTerm,
   saveTutorScore,
+  saveTutorScores,
   setSchoolLogos,
   setStudentDeleted,
   setStudentStatus,

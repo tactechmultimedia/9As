@@ -32,8 +32,11 @@ const mutatingChannels = new Set([
   'academics:save-subject',
   'academics:save-record',
   'academics:save-record-sheets',
+  'academics:save-exam-record-sheets',
   'academics:set-record-status',
   'academics:set-record-deleted',
+  'academics:set-exam-record-status',
+  'academics:set-exam-record-deleted',
   'academics:save-mocks',
   'academics:set-mock-status',
   'academics:set-mock-deleted',
@@ -42,6 +45,7 @@ const mutatingChannels = new Set([
   'tutors:create-book',
   'tutors:set-book-status',
   'tutors:save-score',
+  'tutors:save-scores',
   'users:create',
   'users:update',
   'school:update-name',
@@ -339,6 +343,14 @@ function registerHandlers() {
     requirePortal(event, 'academics');
     return store.getAcademics(db);
   });
+  register('academics:import-tutor-scores', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.importTutorScoresForAcademicRecord(db, input);
+  });
+  register('academics:import-tutor-exam-scores', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.importTutorExamScores(db, input);
+  });
   register('academics:save-term', (event, input) => {
     requirePortal(event, 'academics');
     return store.saveTerm(db, input);
@@ -355,6 +367,10 @@ function registerHandlers() {
     requirePortal(event, 'academics');
     return store.saveAcademicRecordSheets(db, input);
   });
+  register('academics:save-exam-record-sheets', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.saveExamRecordSheets(db, input);
+  });
   register('academics:set-record-status', (event, input) => {
     requirePortal(event, 'academics');
     return store.setAcademicRecordStatus(db, input);
@@ -362,6 +378,14 @@ function registerHandlers() {
   register('academics:set-record-deleted', (event, input) => {
     requirePortal(event, 'academics');
     return store.setAcademicRecordDeleted(db, input);
+  });
+  register('academics:set-exam-record-status', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setExamRecordStatus(db, input);
+  });
+  register('academics:set-exam-record-deleted', (event, input) => {
+    requirePortal(event, 'academics');
+    return store.setExamRecordDeleted(db, input);
   });
   register('academics:save-mocks', (event, input) => {
     requirePortal(event, 'academics');
@@ -378,11 +402,12 @@ function registerHandlers() {
   register('academics:export', async (event, input = {}) => {
     requirePortal(event, 'academics');
     const type = input.type;
-    if (!['records', 'mocks'].includes(type)) throw new Error('Academic export type is invalid.');
+    if (!['records', 'exams', 'mocks'].includes(type)) throw new Error('Academic export type is invalid.');
     if (!Array.isArray(input.ids) || input.ids.length > 100000) throw new Error('Academic export selection is invalid.');
     const ids = new Set(input.ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0));
     const academics = store.getAcademics(db);
-    const records = (type === 'records' ? academics.recordSheets : academics.mockRecords)
+    const records = (type === 'records' ? academics.recordSheets
+      : type === 'exams' ? academics.examRecordSheets : academics.mockRecords)
       .filter((record) => !record.deleted_at && ids.has(Number(record.id)));
     const rows = type === 'records'
       ? [
@@ -398,6 +423,28 @@ function registerHandlers() {
           record.remarks
         ])
       ]
+      : type === 'exams'
+        ? (() => {
+          const subjects = [...new Set(records.flatMap((record) => record.subjects.map((subject) => subject.subjectName)))]
+            .sort((left, right) => left.localeCompare(right));
+          return [
+            ['Student ID', 'Student name', 'Class', 'School year', 'Term', 'Status', 'Position', 'Total raw exam score',
+              'Maximum raw score', 'Average raw score', 'Days attended', 'Days in session', 'Promoted to',
+              ...subjects, 'Remarks'],
+            ...records.map((record) => {
+              const subjectMarks = new Map(record.subjects.map((subject) => [subject.subjectName, subject.score]));
+              return [
+                record.student_no,
+                [record.first_name, record.other_names, record.last_name].filter(Boolean).join(' '),
+                record.class_name, record.school_year, record.term_name, record.status, record.position,
+                record.totalScore, record.maximumScore, record.averageScore, record.days_attended,
+                record.days_in_session, record.promoted_to,
+                ...subjects.map((subject) => subjectMarks.get(subject) ?? ''),
+                record.remarks
+              ];
+            })
+          ];
+        })()
       : (() => {
         const subjects = [...new Set(records.flatMap((record) => record.subjects.map((subject) => subject.subjectName)))]
           .sort((left, right) => left.localeCompare(right));
@@ -466,6 +513,10 @@ function registerHandlers() {
   register('tutors:save-score', (event, input) => {
     const actor = requirePortal(event, 'tutors');
     return store.saveTutorScore(db, actor, input);
+  });
+  register('tutors:save-scores', (event, input) => {
+    const actor = requirePortal(event, 'tutors');
+    return store.saveTutorScores(db, actor, input);
   });
 
   register('users:list', (event) => {

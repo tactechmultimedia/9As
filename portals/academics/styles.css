@@ -53,7 +53,7 @@
 
 .academic-stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -118,6 +118,28 @@
   font-size: 12px;
 }
 
+.academic-import-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.academic-import-bar div {
+  display: grid;
+  gap: 4px;
+}
+
+.academic-import-bar span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .record-student-group {
   min-width: 0;
   margin: 15px 0;
@@ -170,29 +192,6 @@
   height: 100%;
   border-radius: inherit;
   background: #3266a8;
-}
-
-.academic-coming-soon {
-  display: grid;
-  justify-items: center;
-  padding: 54px 22px;
-  text-align: center;
-}
-
-.academic-coming-soon p {
-  max-width: 540px;
-  color: var(--muted);
-}
-
-.academic-coming-icon {
-  display: grid;
-  width: 56px;
-  height: 56px;
-  place-items: center;
-  border-radius: 50%;
-  background: #eaf1ff;
-  color: #173d79;
-  font-weight: 800;
 }
 
 .academic-report-actions {
@@ -307,6 +306,11 @@
   .academic-stat-grid,
   .academic-filter-grid {
     grid-template-columns: 1fr;
+  }
+
+  .academic-import-bar {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .academic-report-heading {

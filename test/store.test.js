@@ -61,6 +61,10 @@ test('student query schema upgrades an existing database additively', () => {
   assert.equal(db.prepare('SELECT student_no FROM students').get().student_no, '9AS-2025-00001');
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'student_saved_queries'").get().name,
     'student_saved_queries');
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) AS count FROM sqlite_master
+    WHERE type = 'table' AND name IN ('exam_records', 'exam_record_sheets')
+  `).get().count, 2);
   db.close();
 });
 
@@ -446,6 +450,130 @@ test('academic report sheets preserve legacy scores and validate class/exam mark
   db.close();
 });
 
+test('academic record imports matching Tutors assessment and exam marks at the report-card scale', () => {
+  const { db, admin } = createStore();
+  const first = store.saveStudent(db, { firstName: 'Ama', lastName: 'Owusu', className: 'Basic 6' });
+  const second = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 6' });
+  const subject = store.saveSubject(db, { name: 'Mathematics', code: 'MATH' });
+  const assessmentBook = store.createTutorBook(db, admin, {
+    bookType: 'assessment', schoolYear: '2026/2027', term: 'Term 1', className: 'Basic 6'
+  });
+  const examBook = store.createTutorBook(db, admin, {
+    bookType: 'exam', schoolYear: '2026/2027', term: 'Term 1', className: 'Basic 6'
+  });
+  const otherTermBook = store.createTutorBook(db, admin, {
+    bookType: 'exam', schoolYear: '2026/2027', term: 'Term 2', className: 'Basic 6'
+  });
+  for (const [component, score, maxScore] of [
+    ['CAT 1', 27, 30], ['CAT 2', 24, 30], ['Group work', 17, 20], ['Project work', 18, 20]
+  ]) {
+    store.saveTutorScore(db, admin, {
+      bookId: assessmentBook.id, studentId: first.id, subjectId: subject.id, component, score, maxScore
+    });
+  }
+  store.saveTutorScore(db, admin, {
+    bookId: assessmentBook.id, studentId: second.id, subjectId: subject.id,
+    component: 'CAT 1', score: 20, maxScore: 30
+  });
+  store.saveTutorScore(db, admin, {
+    bookId: examBook.id, studentId: first.id, subjectId: subject.id,
+    component: 'Examination', score: 81, maxScore: 100
+  });
+  store.saveTutorScore(db, admin, {
+    bookId: otherTermBook.id, studentId: first.id, subjectId: subject.id,
+    component: 'Examination', score: 100, maxScore: 100
+  });
+
+  const imported = store.importTutorScoresForAcademicRecord(db, {
+    className: 'Basic 6', schoolYear: '2026/2027', term: 'term 1'
+  });
+  assert.equal(imported.assessmentBookFound, true);
+  assert.equal(imported.examBookFound, true);
+  assert.equal(imported.partialAssessmentCount, 1);
+  assert.equal(imported.unmatchedStudentCount, 0);
+  assert.deepEqual(imported.scores, [
+    {
+      studentId: first.id, subjectId: subject.id, subjectName: 'Mathematics',
+      assessmentComponents: 4, classScore: 43, examScore: 41
+    },
+    {
+      studentId: second.id, subjectId: subject.id, subjectName: 'Mathematics',
+      assessmentComponents: 1, classScore: 10, examScore: null
+    }
+  ]);
+  assert.deepEqual(store.importTutorScoresForAcademicRecord(db, {
+    className: 'Basic 6', schoolYear: '2026/2027', term: 'Term 3'
+  }), {
+    assessmentBookFound: false,
+    examBookFound: false,
+    unmatchedStudentCount: 0,
+    partialAssessmentCount: 0,
+    scores: []
+  });
+  db.close();
+});
+
+test('exam reports preserve raw Tutor marks, rank within class and term, and support recovery', () => {
+  const { db, admin } = createStore();
+  const first = store.saveStudent(db, { firstName: 'Ama', lastName: 'Owusu', className: 'Basic 3' });
+  const second = store.saveStudent(db, { firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 3' });
+  const subject = store.saveSubject(db, { name: 'English Language', code: 'ENG' });
+  const book = store.createTutorBook(db, admin, {
+    bookType: 'exam', schoolYear: '2026/2027', term: 'Term 1', className: 'Basic 3'
+  });
+  store.saveTutorScore(db, admin, {
+    bookId: book.id, studentId: first.id, subjectId: subject.id,
+    component: 'Examination', score: 85, maxScore: 100
+  });
+  store.saveTutorScore(db, admin, {
+    bookId: book.id, studentId: second.id, subjectId: subject.id,
+    component: 'Examination', score: 55, maxScore: 100
+  });
+  const imported = store.importTutorExamScores(db, {
+    className: 'Basic 3', schoolYear: '2026/2027', term: 'term 1'
+  });
+  assert.equal(imported.bookFound, true);
+  assert.equal(imported.scores.find((item) => item.studentId === first.id).score, 85);
+  const saved = store.saveExamRecordSheets(db, {
+    className: 'Basic 3', schoolYear: '2026/2027', term: 'Term 1',
+    daysInSession: 180, status: 'published',
+    students: imported.scores.map((item) => ({
+      studentId: item.studentId,
+      daysAttended: 175,
+      subjects: [{ subjectName: item.subjectName, score: item.score }]
+    }))
+  });
+  assert.equal(saved.saved, 2);
+
+  let records = store.getAcademics(db).examRecordSheets;
+  const firstRecord = records.find((record) => record.student_id === first.id);
+  assert.equal(firstRecord.subjects[0].score, 85);
+  assert.equal(firstRecord.subjects[0].maxScore, 100);
+  assert.equal(firstRecord.subjects[0].classScore, undefined);
+  assert.equal(firstRecord.position, 1);
+  assert.equal(firstRecord.averageScore, 85);
+  assert.equal(records.find((record) => record.student_id === second.id).position, 2);
+
+  assert.throws(() => store.saveExamRecordSheets(db, {
+    className: 'Basic 3', schoolYear: '2026/2027', term: 'Term 1',
+    overwriteExisting: true,
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'English Language', score: 101 }] }]
+  }), /between 0 and 100/);
+  assert.throws(() => store.saveExamRecordSheets(db, {
+    className: 'Basic 3', schoolYear: '2026/2027', term: 'Term 1',
+    students: [{ studentId: first.id, subjects: [{ subjectName: 'English Language', score: 85 }] }]
+  }), /already exists/);
+  assert.equal(store.getAcademics(db).examRecordSheets.length, 2);
+
+  store.setExamRecordStatus(db, { id: firstRecord.id, status: 'draft' });
+  assert.equal(store.getAcademics(db).examRecordSheets.find((record) => record.id === firstRecord.id).status, 'draft');
+  store.setExamRecordDeleted(db, { id: firstRecord.id, deleted: true });
+  assert.ok(store.getAcademics(db).examRecordSheets.find((record) => record.id === firstRecord.id).deleted_at);
+  store.setExamRecordDeleted(db, { id: firstRecord.id, deleted: false });
+  assert.equal(store.getAcademics(db).examRecordSheets.find((record) => record.id === firstRecord.id).deleted_at, null);
+  db.close();
+});
+
 test('JHS mock results validate marks, calculate rankings, and support soft-delete recovery', () => {
   const { db } = createStore();
   const first = store.saveStudent(db, { firstName: 'Ama', lastName: 'Owusu', className: 'JHS 1' });
@@ -497,12 +625,15 @@ test('tutor books validate mark components, assigned class and subject, and pres
     assignedClasses: ['Basic 3'],
     assignedSubjects: ['ENG']
   });
-  const book = store.createTutorBook(db, teacher, {
+  const book = store.createTutorBook(db, admin, {
     bookType: 'assessment',
     schoolYear: '2026/2027',
     term: 'First Term',
     className: 'Basic 3'
   });
+  assert.throws(() => store.createTutorBook(db, teacher, {
+    bookType: 'exam', schoolYear: '2026/2027', term: 'First Term', className: 'Basic 3'
+  }), /Only the Super Admin/);
 
   assert.throws(() => store.saveTutorScore(db, teacher, {
     bookId: book.id, studentId: student.id, subjectId: subject.id,
@@ -512,12 +643,31 @@ test('tutor books validate mark components, assigned class and subject, and pres
     bookId: book.id, studentId: student.id, subjectId: subject.id,
     component: 'CAT 1', score: 27, maxScore: 30
   });
+  assert.throws(() => store.saveTutorScore(db, teacher, {
+    bookId: book.id, studentId: student.id, subjectId: subject.id,
+    component: 'CAT 2', score: 20, maxScore: 100
+  }), /maximum score/);
   assert.equal(store.getTutorBook(db, book.id, teacher).scores.length, 1);
   assert.throws(() => store.saveTutorScore(db, teacher, {
     bookId: book.id, studentId: student.id, subjectId: subject.id,
     component: 'CAT 2', score: 31, maxScore: 30
   }), /between zero and the maximum/);
-  store.setTutorBookStatus(db, teacher, { id: book.id, status: 'Archived' });
+  assert.throws(() => store.saveTutorScores(db, teacher, { bookId: book.id, scores: [
+    { studentId: student.id, subjectId: subject.id, component: 'CAT 2', score: 20, maxScore: 30 },
+    { studentId: student.id, subjectId: subject.id, component: 'CAT 1', score: 101, maxScore: 30 }
+  ] }), /between zero and the maximum/);
+  assert.equal(store.getTutorBook(db, book.id, teacher).scores.length, 1);
+  assert.deepEqual(store.saveTutorScores(db, teacher, { bookId: book.id, scores: [
+    { studentId: student.id, subjectId: subject.id, component: 'CAT 2', score: 20, maxScore: 30 },
+    { studentId: student.id, subjectId: subject.id, component: 'Group work', score: 17, maxScore: 20 }
+  ] }), { saved: 2, cleared: 0 });
+  assert.equal(store.getTutorBook(db, book.id, teacher).scores.length, 3);
+  assert.deepEqual(store.saveTutorScores(db, teacher, { bookId: book.id, scores: [
+    { studentId: student.id, subjectId: subject.id, component: 'CAT 2', score: null, maxScore: 30 }
+  ] }), { saved: 0, cleared: 1 });
+  assert.equal(store.getTutorBook(db, book.id, teacher).scores.length, 2);
+  assert.throws(() => store.setTutorBookStatus(db, teacher, { id: book.id, status: 'Archived' }), /Only the Super Admin/);
+  store.setTutorBookStatus(db, admin, { id: book.id, status: 'Archived' });
   assert.equal(store.getTutorBook(db, book.id, teacher).scores[0].score, 27);
   db.close();
 });
