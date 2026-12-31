@@ -152,12 +152,25 @@ function hashPassword(password) {
 
 function parseUser(row) {
   if (!row) return null;
+  const legacyClasses = JSON.parse(row.assigned_classes || '[]');
+  const legacySubjects = JSON.parse(row.assigned_subjects || '[]');
+  const savedAssignments = JSON.parse(row.teaching_assignments || '{}');
+  if (!savedAssignments || typeof savedAssignments !== 'object' || Array.isArray(savedAssignments)
+    || Object.entries(savedAssignments).some(([className, subjects]) => !className
+      || !Array.isArray(subjects) || subjects.some((subject) => typeof subject !== 'string'))) {
+    fail('Saved class and subject assignments are invalid.');
+  }
+  const hasSavedAssignments = Object.keys(savedAssignments).length > 0;
+  const teachingAssignments = hasSavedAssignments
+    ? savedAssignments
+    : Object.fromEntries(legacyClasses.map((className) => [className, legacySubjects]));
   return {
     ...row,
     active: Boolean(row.active),
     permissions: JSON.parse(row.permissions),
-    assignedClasses: JSON.parse(row.assigned_classes || '[]'),
-    assignedSubjects: JSON.parse(row.assigned_subjects || '[]')
+    teachingAssignments,
+    assignedClasses: Object.keys(teachingAssignments),
+    assignedSubjects: [...new Set(Object.values(teachingAssignments).flat())]
   };
 }
 
@@ -171,8 +184,32 @@ function publicUser(user) {
     department: user.department,
     assignedClasses: user.assignedClasses,
     assignedSubjects: user.assignedSubjects,
+    teachingAssignments: user.teachingAssignments,
     active: user.active
   };
+}
+
+function assignedSubjectsForClass(actor, className) {
+  const assignments = actor.teachingAssignments;
+  if (assignments && Object.hasOwn(assignments, className)) return assignments[className];
+  if (!assignments && actor.assignedClasses?.includes(className)) return actor.assignedSubjects || [];
+  return [];
+}
+
+function canUseTutorClass(actor, className) {
+  return actor.role === 'super_admin'
+    || Boolean(actor.teachingAssignments && Object.hasOwn(actor.teachingAssignments, className))
+    || (!actor.teachingAssignments && actor.assignedClasses?.includes(className));
+}
+
+function canUseTutorSubject(actor, className, code) {
+  return actor.role === 'super_admin'
+    || assignedSubjectsForClass(actor, className).some((assignedCode) =>
+      String(assignedCode).toLocaleLowerCase() === String(code).toLocaleLowerCase());
+}
+
+function canEditTutorBook(actor, book) {
+  return book.status === 'Open' || (book.status === 'Closed' && actor.role === 'super_admin');
 }
 
 function getUserById(db, id) {
@@ -1786,39 +1823,98 @@ function setMockRecordDeleted(db, input = {}) {
 }
 
 function getTutorPortal(db, actor) {
-  const canUseClass = (name) => actor.role !== 'staff' || actor.assignedClasses.includes(name);
-  const canUseSubject = (subject) => actor.role !== 'staff' || actor.assignedSubjects.includes(subject.code);
+  const schoolClasses = listSchoolClasses(db);
+  const availableClasses = schoolClasses.filter((name) => canUseTutorClass(actor, name));
+  const canUseSubjectSomewhere = (subject) => actor.role === 'super_admin'
+    || schoolClasses.some((className) => canUseTutorClass(actor, className)
+      && canUseTutorSubject(actor, className, subject.code)
+      && (!subject.class_level || subject.class_level.toLocaleLowerCase() === className.toLocaleLowerCase()));
+  const bookRows = db.prepare(`
+    SELECT b.*, COUNT(DISTINCT s.id) AS student_count
+    FROM tutor_books b
+    LEFT JOIN students s ON s.class_name = b.class_name AND s.status = 'Active' AND s.deleted_at IS NULL
+    GROUP BY b.id
+    ORDER BY b.created_at DESC, b.id DESC
+  `).all().filter((book) => canUseTutorClass(actor, book.class_name));
+  const scoreCounts = db.prepare(`
+    SELECT r.book_id, sub.code AS subject_code, COUNT(*) AS score_count
+    FROM tutor_scores r
+    JOIN subjects sub ON sub.id = r.subject_id
+    GROUP BY r.book_id, sub.code
+  `).all();
+  const books = bookRows.map((book) => ({
+    ...book,
+    score_count: scoreCounts
+      .filter((row) => row.book_id === book.id && canUseTutorSubject(actor, book.class_name, row.subject_code))
+      .reduce((count, row) => count + row.score_count, 0)
+  }));
   return {
-    classes: listSchoolClasses(db).filter(canUseClass),
+    classes: availableClasses,
     students: db.prepare("SELECT * FROM students WHERE status = 'Active' AND deleted_at IS NULL ORDER BY class_name, last_name, first_name").all()
-      .filter((student) => canUseClass(student.class_name)),
-    subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all().filter(canUseSubject),
-    books: db.prepare(`
-      SELECT b.*, COUNT(DISTINCT s.id) AS student_count, COUNT(DISTINCT r.id) AS score_count
-      FROM tutor_books b
-      LEFT JOIN students s ON s.class_name = b.class_name AND s.status = 'Active' AND s.deleted_at IS NULL
-      LEFT JOIN tutor_scores r ON r.book_id = b.id
-      GROUP BY b.id
-      ORDER BY b.created_at DESC, b.id DESC
-    `).all().filter((book) => canUseClass(book.class_name))
+      .filter((student) => canUseTutorClass(actor, student.class_name)),
+    subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all().filter(canUseSubjectSomewhere),
+    books
   };
 }
 
-function validateAssignments(db, input = {}, actorRole) {
-  const classes = input.classes === undefined ? [] : input.classes;
-  const subjects = input.subjects === undefined ? [] : input.subjects;
-  if (!Array.isArray(classes) || !Array.isArray(subjects)) fail('Class and subject assignments must be lists.');
+function validateAssignments(db, input = {}, actor) {
   const validClasses = listSchoolClasses(db);
-  const validSubjects = db.prepare('SELECT code FROM subjects').all().map((row) => row.code);
-  const uniqueClasses = [...new Set(classes)];
-  const uniqueSubjects = [...new Set(subjects)];
-  if (uniqueClasses.some((name) => typeof name !== 'string' || !validClasses.includes(name))) {
-    fail('One or more assigned classes are invalid.');
+  const validSubjects = db.prepare('SELECT code, class_level FROM subjects').all();
+  const classSubjects = (className, codes) => {
+    if (!Array.isArray(codes)) fail('Assigned subjects must be a list for each class.');
+    const uniqueCodes = [...new Set(codes)];
+    if (uniqueCodes.some((code) => typeof code !== 'string'
+      || !validSubjects.some((subject) => subject.code === code
+        && (!subject.class_level || subject.class_level.toLocaleLowerCase() === className.toLocaleLowerCase())))) {
+      fail(`One or more assigned subjects are invalid for ${className}.`);
+    }
+    return uniqueCodes;
+  };
+  let teachingAssignments;
+  if (input.teachingAssignments !== undefined) {
+    if (!input.teachingAssignments || typeof input.teachingAssignments !== 'object'
+      || Array.isArray(input.teachingAssignments)) {
+      fail('Class and subject assignments must be grouped by class.');
+    }
+    teachingAssignments = Object.fromEntries(Object.entries(input.teachingAssignments).map(([className, codes]) => {
+      if (typeof className !== 'string' || !validClasses.includes(className)) {
+        fail('One or more assigned classes are invalid.');
+      }
+      return [className, classSubjects(className, codes)];
+    }));
+  } else {
+    const classes = input.classes === undefined ? [] : input.classes;
+    const subjects = input.subjects === undefined ? [] : input.subjects;
+    if (!Array.isArray(classes) || !Array.isArray(subjects)) {
+      fail('Class and subject assignments must be lists.');
+    }
+    if (subjects.some((code) => typeof code !== 'string'
+      || !validSubjects.some((subject) => subject.code === code))) {
+      fail('One or more assigned subjects are invalid.');
+    }
+    const uniqueClasses = [...new Set(classes)];
+    if (uniqueClasses.some((name) => typeof name !== 'string' || !validClasses.includes(name))) {
+      fail('One or more assigned classes are invalid.');
+    }
+    teachingAssignments = Object.fromEntries(uniqueClasses.map((className) => [
+      className,
+      classSubjects(className, subjects.filter((code) => validSubjects.some((subject) =>
+        subject.code === code
+        && (!subject.class_level || subject.class_level.toLocaleLowerCase() === className.toLocaleLowerCase()))))
+    ]));
   }
-  if (uniqueSubjects.some((code) => typeof code !== 'string' || !validSubjects.includes(code))) {
-    fail('One or more assigned subjects are invalid.');
+
+  if (actor?.role !== 'super_admin') {
+    for (const [className, codes] of Object.entries(teachingAssignments)) {
+      if (!canUseTutorClass(actor, className)
+        || codes.some((code) => !canUseTutorSubject(actor, className, code))) {
+        fail('You cannot assign tutor access beyond your own class and subject assignments.');
+      }
+    }
   }
-  return { classes: uniqueClasses, subjects: uniqueSubjects };
+  const classes = Object.keys(teachingAssignments);
+  const subjects = [...new Set(Object.values(teachingAssignments).flat())];
+  return { classes, subjects, teachingAssignments };
 }
 
 function createTutorBook(db, actor, input = {}) {
@@ -1830,9 +1926,6 @@ function createTutorBook(db, actor, input = {}) {
   const mockNumber = bookType === 'mock' ? requiredText(input.mockNumber, 'Mock number', 40) : '';
   const className = requiredText(input.className, 'Class', 80);
   if (!listSchoolClasses(db).includes(className)) fail('Choose a class used by this school.');
-  if (actor.role === 'staff' && !actor.assignedClasses.includes(className)) {
-    fail('You are not assigned to this class.');
-  }
   const id = Number(db.prepare(`
     INSERT INTO tutor_books (book_type, school_year, term, mock_number, class_name, created_by)
     VALUES (?, ?, ?, ?, ?, ?)
@@ -1846,9 +1939,6 @@ function setTutorBookStatus(db, actor, input = {}) {
   if (actor.role !== 'super_admin') fail('Only the Super Admin can change tutor book status.');
   const book = db.prepare('SELECT class_name FROM tutor_books WHERE id = ?').get(id);
   if (!book) fail('Book was not found.');
-  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
-    fail('You are not assigned to this class.');
-  }
   const result = db.prepare(`
     UPDATE tutor_books SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `).run(input.status, id);
@@ -1860,7 +1950,7 @@ function getTutorBook(db, idValue, actor) {
   const id = positiveId(idValue, 'Book');
   const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(id);
   if (!book) fail('Book was not found.');
-  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+  if (!canUseTutorClass(actor, book.class_name)) {
     fail('You are not assigned to this class.');
   }
   const students = db.prepare(`
@@ -1877,7 +1967,9 @@ function getTutorBook(db, idValue, actor) {
     ORDER BY s.last_name COLLATE NOCASE, s.first_name COLLATE NOCASE, sub.name COLLATE NOCASE, r.component
   `).all(id);
   const subjects = db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all()
-    .filter((subject) => actor.role !== 'staff' || actor.assignedSubjects.includes(subject.code));
+    .filter((subject) => (!subject.class_level
+      || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase())
+      && canUseTutorSubject(actor, book.class_name, subject.code));
   const subjectCodes = new Set(subjects.map((subject) => subject.code));
   return { book, students, subjects, scores: scores.filter((score) => subjectCodes.has(score.subject_code)) };
 }
@@ -1887,8 +1979,8 @@ function saveTutorScore(db, actor, input = {}) {
   const studentId = positiveId(input.studentId, 'Student');
   const subjectId = positiveId(input.subjectId, 'Subject');
   const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(bookId);
-  if (!book || book.status !== 'Open') fail('Only open books can be updated.');
-  if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+  if (!book || !canEditTutorBook(actor, book)) fail('This tutor book cannot be updated.');
+  if (!canUseTutorClass(actor, book.class_name)) {
     fail('You are not assigned to this class.');
   }
   const student = db.prepare(`
@@ -1900,7 +1992,7 @@ function saveTutorScore(db, actor, input = {}) {
   if (subject.class_level && subject.class_level.toLocaleLowerCase() !== book.class_name.toLocaleLowerCase()) {
     fail('Choose a subject assigned to this class.');
   }
-  if (actor.role === 'staff' && !actor.assignedSubjects.includes(subject.code)) {
+  if (!canUseTutorSubject(actor, book.class_name, subject.code)) {
     fail('You are not assigned to this subject.');
   }
   const components = book.book_type === 'assessment'
@@ -1947,8 +2039,8 @@ function saveTutorScores(db, actor, input = {}) {
       const studentId = positiveId(score.studentId, 'Student');
       const subjectId = positiveId(score.subjectId, 'Subject');
       const book = db.prepare('SELECT * FROM tutor_books WHERE id = ?').get(bookId);
-      if (!book || book.status !== 'Open') fail('Only open books can be updated.');
-      if (actor.role === 'staff' && !actor.assignedClasses.includes(book.class_name)) {
+      if (!book || !canEditTutorBook(actor, book)) fail('This tutor book cannot be updated.');
+      if (!canUseTutorClass(actor, book.class_name)) {
         fail('You are not assigned to this class.');
       }
       const student = db.prepare(`
@@ -1960,7 +2052,7 @@ function saveTutorScores(db, actor, input = {}) {
       if (subject.class_level && subject.class_level.toLocaleLowerCase() !== book.class_name.toLocaleLowerCase()) {
         fail('Choose a subject assigned to this class.');
       }
-      if (actor.role === 'staff' && !actor.assignedSubjects.includes(subject.code)) {
+      if (!canUseTutorSubject(actor, book.class_name, subject.code)) {
         fail('You are not assigned to this subject.');
       }
       const components = book.book_type === 'assessment'
@@ -2125,17 +2217,21 @@ function createUser(db, actor, input = {}) {
   const password = passwordValue(input.password);
   const role = input.role === 'administrator' && actor.role === 'super_admin' ? 'administrator' : 'staff';
   const permissions = permissionList(input.permissions, actor);
-  const assignments = validateAssignments(db, { classes: input.assignedClasses, subjects: input.assignedSubjects }, actor.role);
-  if (role === 'staff' && permissions.includes('tutors')
+  const assignmentInput = input.teachingAssignments === undefined
+    ? { classes: input.assignedClasses, subjects: input.assignedSubjects }
+    : { teachingAssignments: input.teachingAssignments };
+  const assignments = validateAssignments(db, assignmentInput, actor);
+  if (role !== 'super_admin' && permissions.includes('tutors')
     && (!assignments.classes.length || !assignments.subjects.length)) {
-    fail('Tutor access requires at least one class and one subject assignment.');
+    fail('Tutor access requires at least one assigned class and subject.');
   }
   const department = optionalText(input.department, 'Department', 80);
   const credentials = hashPassword(password);
   const id = Number(db.prepare(`
     INSERT INTO users (
-      name, email, password_hash, password_salt, role, permissions, department, assigned_classes, assigned_subjects
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      name, email, password_hash, password_salt, role, permissions, department,
+      assigned_classes, assigned_subjects, teaching_assignments
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     email,
@@ -2145,7 +2241,8 @@ function createUser(db, actor, input = {}) {
     JSON.stringify(permissions),
     department,
     JSON.stringify(assignments.classes),
-    JSON.stringify(assignments.subjects)
+    JSON.stringify(assignments.subjects),
+    JSON.stringify(assignments.teachingAssignments)
   ).lastInsertRowid);
   return publicUser(getUserById(db, id));
 }
@@ -2165,28 +2262,37 @@ function updateUser(db, actor, input = {}) {
   const permissions = input.permissions === undefined
     ? target.permissions
     : permissionList(input.permissions, actor);
-  const assignments = input.assignedClasses === undefined && input.assignedSubjects === undefined
-    ? { classes: target.assignedClasses, subjects: target.assignedSubjects }
-    : validateAssignments(db, {
-      classes: input.assignedClasses ?? target.assignedClasses,
-      subjects: input.assignedSubjects ?? target.assignedSubjects
-    }, actor.role);
-  if (target.role === 'staff' && permissions.includes('tutors')
+  const assignments = input.teachingAssignments === undefined
+    && input.assignedClasses === undefined && input.assignedSubjects === undefined
+    ? {
+      classes: target.assignedClasses,
+      subjects: target.assignedSubjects,
+      teachingAssignments: target.teachingAssignments
+    }
+    : validateAssignments(db, input.teachingAssignments === undefined
+      ? {
+        classes: input.assignedClasses ?? target.assignedClasses,
+        subjects: input.assignedSubjects ?? target.assignedSubjects
+      }
+      : { teachingAssignments: input.teachingAssignments }, actor);
+  if (target.role !== 'super_admin' && permissions.includes('tutors')
     && (!assignments.classes.length || !assignments.subjects.length)) {
-    fail('Tutor access requires at least one class and one subject assignment.');
+    fail('Tutor access requires at least one assigned class and subject.');
   }
   const active = input.active === undefined ? Number(target.active) : Number(input.active !== false);
   const department = input.department === undefined
     ? target.department
     : optionalText(input.department, 'Department', 80);
   db.prepare(`
-    UPDATE users SET permissions = ?, active = ?, assigned_classes = ?, assigned_subjects = ?, department = ?
+    UPDATE users SET permissions = ?, active = ?, assigned_classes = ?, assigned_subjects = ?,
+      teaching_assignments = ?, department = ?
     WHERE id = ?
   `).run(
     JSON.stringify(permissions),
     active,
     JSON.stringify(assignments.classes),
     JSON.stringify(assignments.subjects),
+    JSON.stringify(assignments.teachingAssignments),
     department,
     id
   );

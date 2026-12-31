@@ -62,6 +62,7 @@ function initializeDatabase(db) {
       department TEXT NOT NULL DEFAULT '',
       assigned_classes TEXT NOT NULL DEFAULT '[]',
       assigned_subjects TEXT NOT NULL DEFAULT '[]',
+      teaching_assignments TEXT NOT NULL DEFAULT '{}',
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -349,6 +350,7 @@ function initializeDatabase(db) {
   addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'assigned_classes', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('users', 'assigned_subjects', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('users', 'teaching_assignments', "TEXT NOT NULL DEFAULT '{}'");
 
   const defaultClasses = [
     'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2',
@@ -357,6 +359,27 @@ function initializeDatabase(db) {
   ];
   const insertClass = db.prepare('INSERT OR IGNORE INTO school_classes (name) VALUES (?)');
   db.transaction(() => defaultClasses.forEach((name) => insertClass.run(name)))();
+
+  const tutorSubjects = db.prepare('SELECT code, class_level FROM subjects').all();
+  const legacyAssignments = db.prepare(`
+    SELECT id, assigned_classes, assigned_subjects, teaching_assignments FROM users
+  `).all();
+  const saveAssignments = db.prepare('UPDATE users SET teaching_assignments = ? WHERE id = ?');
+  db.transaction(() => {
+    legacyAssignments.forEach((user) => {
+      const saved = JSON.parse(user.teaching_assignments || '{}');
+      if (Object.keys(saved).length) return;
+      const assignedClasses = JSON.parse(user.assigned_classes || '[]');
+      const assignedSubjects = JSON.parse(user.assigned_subjects || '[]');
+      if (!assignedClasses.length) return;
+      const teachingAssignments = Object.fromEntries(assignedClasses.map((className) => [
+        className,
+        assignedSubjects.filter((code) => tutorSubjects.some((subject) => subject.code === code
+          && (!subject.class_level || subject.class_level.toLocaleLowerCase() === className.toLocaleLowerCase())))
+      ]));
+      saveAssignments.run(JSON.stringify(teachingAssignments), user.id);
+    });
+  })();
 
   db.prepare(`
     INSERT OR IGNORE INTO academic_record_sheets (student_id, term_id, class_name)

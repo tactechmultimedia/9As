@@ -197,16 +197,10 @@
         }
         return `<td>${ui.escape(columnId === 'dob' || columnId === 'admissionDate' ? (value ? ui.date(value) : '—') : (value || '—'))}</td>`;
       }).join('')}
-      <td class="student-query-actions">
-        <button class="button secondary small" data-action="edit-student" data-id="${student.id}">Edit</button>
-        ${student.deleted_at
-          ? `<button class="button secondary small" data-action="student-delete" data-id="${student.id}" data-deleted="false">Restore</button>`
-          : `<button class="button danger small" data-action="student-delete" data-id="${student.id}" data-deleted="true">Archive</button>`}
-      </td>
     </tr>`).join('');
 
     return `<div class="student-query-table-wrap"><table class="student-query-table">
-      <thead><tr>${headers}<th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div>
       <div class="query-pagination">
         <span>Showing ${start + 1} to ${Math.min(start + query.pageSize, students.length)} of ${students.length}</span>
         <div class="query-pagination-controls">
@@ -232,11 +226,14 @@
     const results = filteredStudents(data);
     const hasAllColumns = query.columns.length === columns.length;
     const statsButton = env.user.role === 'super_admin'
-      ? '<button class="button secondary" data-action="student-statistics">Student Stats</button>'
+      ? `<button class="button warning student-stats-button" data-action="student-statistics">
+          <svg class="student-stats-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <path d="M3 17V10m4 7V6m5 11v-4m5 4V3M2 17.5h16" fill="none" stroke="currentColor"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+          </svg><span>Student Stats</span></button>`
       : '';
-    const actions = `${statsButton}<button class="button accent" data-action="new-student">+ Add student</button>`;
 
-    return `${ui.heading('Students · Query Builder', 'Build, filter, save, and export custom student reports.', actions)}
+    return `${ui.heading('Students · Query Builder', 'Build, filter, save, and export custom student reports.', statsButton)}
       <section class="panel student-query-builder">
         <div class="panel-body">
           <h3 class="student-query-title">Build Your Custom Query</h3>
@@ -347,50 +344,6 @@
     return view === 'statistics' ? renderStatistics(data, env) : renderQuery(data, env);
   }
 
-  function fields(student, classes) {
-    const classField = classes.length
-      ? ui.selectField('Current class', 'className', classes, student.class_name || '')
-      : ui.selectField('Current class', 'className', [
-        'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2', 'Basic 1', 'Basic 2', 'Basic 3',
-        'Basic 4', 'Basic 5', 'Basic 6', 'JHS 1', 'JHS 2', 'JHS 3'
-      ], student.class_name || '');
-    return `<div class="form-grid">
-      ${ui.textField('Student ID (auto-generated if blank)', 'studentNo', student.student_no || '', { full: true })}
-      ${ui.imageField('Student photo', 'photo', student.photo || '', { full: true })}
-      ${ui.textField('First name', 'firstName', student.first_name || '', { required: true, sanitize: 'person-name' })}
-      ${ui.textField('Last name', 'lastName', student.last_name || '', { required: true, sanitize: 'person-name' })}
-      ${ui.textField('Other names', 'otherNames', student.other_names || '', { sanitize: 'person-name' })}
-      ${ui.selectField('Gender', 'gender', [{ value: '', label: 'Not specified' }, 'Female', 'Male', 'Other'], student.gender || '', false)}
-      ${ui.textField('Date of birth', 'dateOfBirth', student.date_of_birth || '', { type: 'date' })}
-      ${classField}
-      ${ui.textField('Academic year', 'schoolYear', student.school_year || '')}
-      ${ui.textField('Admission date', 'admissionDate', student.admission_date || '', { type: 'date' })}
-      ${ui.textField('Guardian name', 'guardianName', student.guardian_name || '', { sanitize: 'person-name' })}
-      ${ui.textField('Guardian phone', 'guardianPhone', student.guardian_phone || '', { type: 'tel', sanitize: 'phone' })}
-      ${ui.textField("Mother's name", 'motherName', student.mother_name || '', { sanitize: 'person-name' })}
-      ${ui.textField("Mother's phone", 'motherPhone', student.mother_phone || '', { type: 'tel', sanitize: 'phone' })}
-      ${ui.textField("Mother's residence", 'motherResidence', student.mother_residence || '')}
-      ${ui.textField("Father's name", 'fatherName', student.father_name || '', { sanitize: 'person-name' })}
-      ${ui.textField("Father's phone", 'fatherPhone', student.father_phone || '', { type: 'tel', sanitize: 'phone' })}
-      ${ui.textField("Father's residence", 'fatherResidence', student.father_residence || '')}
-      ${ui.textField('Parent email', 'parentEmail', student.parent_email || '', { type: 'email', full: true })}
-      <div class="field full"><label for="student-address">Address</label>
-        <textarea id="student-address" name="address">${ui.escape(student.address || '')}</textarea></div>
-      ${student.id && !student.deleted_at
-        ? ui.selectField('Student status', 'status', ['Active', 'Inactive', 'Complete'], student.status, false)
-        : ''}
-    </div>`;
-  }
-
-  function openStudent(student, env) {
-    const editing = Boolean(student);
-    ui.openModal(editing ? 'Edit student record' : 'New student admission', `<form data-form="student-save"
-      data-portal="students" ${editing ? `data-id="${student.id}"` : ''}>
-      ${fields(student || {}, env.data.classes)}
-      <div class="form-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button>
-        <button class="button" type="submit">Save student</button></div></form>`, true);
-  }
-
   function reportMarkup(students, env) {
     const title = query.reportTitle.trim() || 'Student Report';
     const selectedColumns = query.columns.map((id) => columns.find((column) => column.id === id)).filter(Boolean);
@@ -435,14 +388,7 @@
       await env.reload('students');
       return true;
     }
-    if (form.dataset.form !== 'student-save') return false;
-    const photo = await env.readImage(form.elements.photo.files[0]);
-    if (photo) values.photo = photo;
-    await env.call(window.nineAs.students.save, { ...values, id: form.dataset.id });
-    ui.closeModal();
-    env.notify('Student record saved.');
-    await env.reload('students');
-    return true;
+    return false;
   }
 
   function change(event) {
@@ -477,15 +423,6 @@
   }
 
   async function click(action, target, env) {
-    if (action === 'new-student') {
-      openStudent(null, env);
-      return true;
-    }
-    if (action === 'edit-student') {
-      const student = env.data.students.find((row) => row.id === Number(target.dataset.id));
-      if (student) openStudent(student, env);
-      return true;
-    }
     if (action === 'student-statistics') {
       if (env.user.role !== 'super_admin') throw new Error('Student statistics are restricted to the Super Admin.');
       view = 'statistics';
@@ -567,14 +504,6 @@
     if (action === 'export-student-statistics') {
       const result = await env.call(window.nineAs.students.exportStats);
       if (result) env.notify(`Student statistics exported to ${result.filePath}.`);
-      return true;
-    }
-    if (action === 'student-delete') {
-      const deleted = target.dataset.deleted === 'true';
-      if (deleted && !window.confirm('Archive this student record? The record remains available for restoration.')) return true;
-      await env.call(window.nineAs.students.setDeleted, { id: target.dataset.id, deleted });
-      env.notify(deleted ? 'Student archived.' : 'Student restored.');
-      await env.reload('students');
       return true;
     }
     return false;

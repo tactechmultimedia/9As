@@ -671,3 +671,103 @@ test('tutor books validate mark components, assigned class and subject, and pres
   assert.equal(store.getTutorBook(db, book.id, teacher).scores[0].score, 27);
   db.close();
 });
+
+test('Tutor class-subject permissions apply to staff and administrators while Super Admin can edit closed books', () => {
+  const { db, admin } = createStore();
+  const basicThreeStudent = store.saveStudent(db, {
+    firstName: 'Kofi', lastName: 'Mensah', className: 'Basic 3'
+  });
+  const basicFourStudent = store.saveStudent(db, {
+    firstName: 'Ama', lastName: 'Owusu', className: 'Basic 4'
+  });
+  const english = store.saveSubject(db, { name: 'English', code: 'ENG', classLevel: 'Basic 3' });
+  const mathematics = store.saveSubject(db, { name: 'Mathematics', code: 'MATH', classLevel: 'Basic 3' });
+  const science = store.saveSubject(db, { name: 'Science', code: 'SCI', classLevel: 'Basic 4' });
+  const tutorAdmin = store.createUser(db, admin, {
+    name: 'Limited Administrator',
+    email: 'limited-admin@example.com',
+    password: 'another safe password',
+    role: 'administrator',
+    permissions: ['tutors'],
+    teachingAssignments: { 'Basic 3': ['ENG'] }
+  });
+  const basicThreeBook = store.createTutorBook(db, admin, {
+    bookType: 'assessment', schoolYear: '2026/2027', term: 'First Term', className: 'Basic 3'
+  });
+  const basicFourBook = store.createTutorBook(db, admin, {
+    bookType: 'exam', schoolYear: '2026/2027', term: 'First Term', className: 'Basic 4'
+  });
+  for (const [book, student, subject, component, score, maxScore] of [
+    [basicThreeBook, basicThreeStudent, english, 'CAT 1', 20, 30],
+    [basicThreeBook, basicThreeStudent, mathematics, 'CAT 1', 10, 30],
+    [basicFourBook, basicFourStudent, science, 'Examination', 75, 100]
+  ]) {
+    store.saveTutorScore(db, admin, {
+      bookId: book.id, studentId: student.id, subjectId: subject.id, component, score, maxScore
+    });
+  }
+
+  const visible = store.getTutorPortal(db, tutorAdmin);
+  assert.deepEqual(visible.classes, ['Basic 3']);
+  assert.deepEqual(visible.students.map((student) => student.class_name), ['Basic 3']);
+  assert.deepEqual(visible.subjects.map((subject) => subject.code), ['ENG']);
+  assert.deepEqual(visible.books.map((book) => book.class_name), ['Basic 3']);
+  assert.equal(visible.books[0].score_count, 1);
+  const bookView = store.getTutorBook(db, basicThreeBook.id, tutorAdmin);
+  assert.deepEqual(bookView.subjects.map((subject) => subject.code), ['ENG']);
+  assert.deepEqual(bookView.scores.map((score) => score.subject_code), ['ENG']);
+  assert.throws(() => store.getTutorBook(db, basicFourBook.id, tutorAdmin), /not assigned to this class/);
+  assert.throws(() => store.saveTutorScore(db, tutorAdmin, {
+    bookId: basicThreeBook.id, studentId: basicThreeStudent.id, subjectId: mathematics.id,
+    component: 'CAT 2', score: 15, maxScore: 30
+  }), /not assigned to this subject/);
+  assert.throws(() => store.saveTutorScores(db, tutorAdmin, { bookId: basicThreeBook.id, scores: [
+    { studentId: basicThreeStudent.id, subjectId: mathematics.id, component: 'CAT 1', score: null, maxScore: 30 }
+  ] }), /not assigned to this subject/);
+  assert.throws(() => store.createUser(db, tutorAdmin, {
+    name: 'Out of Scope Tutor',
+    email: 'out-of-scope@example.com',
+    password: 'another safe password',
+    permissions: ['tutors'],
+    teachingAssignments: { 'Basic 4': ['SCI'] }
+  }), /beyond your own class and subject assignments/);
+
+  store.setTutorBookStatus(db, admin, { id: basicThreeBook.id, status: 'Closed' });
+  assert.throws(() => store.saveTutorScore(db, tutorAdmin, {
+    bookId: basicThreeBook.id, studentId: basicThreeStudent.id, subjectId: english.id,
+    component: 'CAT 2', score: 15, maxScore: 30
+  }), /cannot be updated/);
+  store.saveTutorScore(db, admin, {
+    bookId: basicThreeBook.id, studentId: basicThreeStudent.id, subjectId: english.id,
+    component: 'CAT 2', score: 15, maxScore: 30
+  });
+  store.setTutorBookStatus(db, admin, { id: basicThreeBook.id, status: 'Archived' });
+  assert.throws(() => store.saveTutorScore(db, admin, {
+    bookId: basicThreeBook.id, studentId: basicThreeStudent.id, subjectId: english.id,
+    component: 'CAT 2', score: 16, maxScore: 30
+  }), /cannot be updated/);
+  db.close();
+});
+
+test('legacy tutor class and subject assignments migrate into per-class assignments', () => {
+  const { db, admin } = createStore();
+  store.saveSubject(db, { name: 'English', code: 'ENG', classLevel: 'Basic 3' });
+  store.saveSubject(db, { name: 'Mathematics', code: 'MATH', classLevel: 'Basic 4' });
+  const teacher = store.createUser(db, admin, {
+    name: 'Legacy Teacher',
+    email: 'legacy-teacher@example.com',
+    password: 'another safe password',
+    permissions: ['tutors'],
+    assignedClasses: ['Basic 3', 'Basic 4'],
+    assignedSubjects: ['ENG', 'MATH']
+  });
+  db.prepare("UPDATE users SET teaching_assignments = '{}' WHERE id = ?").run(teacher.id);
+
+  initializeDatabase(db);
+  const migrated = store.getUserById(db, teacher.id);
+  assert.deepEqual(migrated.teachingAssignments, {
+    'Basic 3': ['ENG'],
+    'Basic 4': ['MATH']
+  });
+  db.close();
+});

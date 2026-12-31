@@ -142,12 +142,107 @@ test('Tutors follows SMS book, class, subject, and marks-sheet steps with role-l
   }
 
   const staff = {
-    ...admin, user: { id: 2, role: 'staff' }
+    ...admin, user: {
+      id: 2, role: 'staff', name: 'Class Teacher',
+      teachingAssignments: { 'Basic 1': ['ENG'] }
+    }
   };
+  tutors.render(data, staff);
   await tutors.click('tutor-books', { dataset: { type: 'assessment' } }, staff);
   const staffMarkup = tutors.render(data, staff);
   assert.doesNotMatch(staffMarkup, /data-form="tutor-book"/);
   assert.doesNotMatch(staffMarkup, /data-action="tutor-book-status"/);
+});
+
+test('Tutors hides unassigned subjects and prevents non-Super Admins from creating books', async () => {
+  const tutors = loadPortals().tutors;
+  const data = {
+    books: [{
+      id: 1, book_type: 'assessment', school_year: '2026/2027', term: 'First Term',
+      class_name: 'Basic 1', status: 'Open', student_count: 1, score_count: 0
+    }],
+    classes: ['Basic 1'],
+    students: [{
+      id: 1, student_no: '2026020001', first_name: 'Ama', last_name: 'Owusu', class_name: 'Basic 1'
+    }],
+    subjects: []
+  };
+  const teacher = {
+    data,
+    user: {
+      id: 2, name: 'Class Teacher', role: 'administrator', permissions: ['tutors'],
+      teachingAssignments: { 'Basic 1': ['ENG'] }
+    },
+    render() {},
+    async call() {
+      return {
+        book: { id: 1, book_type: 'assessment', class_name: 'Basic 1', term: 'First Term',
+          school_year: '2026/2027', status: 'Closed' },
+        students: data.students,
+        subjects: [
+          { id: 1, name: 'English', code: 'ENG', class_level: 'Basic 1' },
+          { id: 2, name: 'Mathematics', code: 'MATH', class_level: 'Basic 1' }
+        ],
+        scores: []
+      };
+    }
+  };
+
+  tutors.render(data, teacher);
+  await tutors.click('tutor-books', { dataset: { type: 'assessment' } }, teacher);
+  const books = tutors.render(data, teacher);
+  assert.doesNotMatch(books, /data-form="tutor-book"/);
+  await tutors.click('tutor-book-open', { dataset: { id: '1' } }, teacher);
+  const subjects = tutors.render(data, teacher);
+  assert.match(subjects, /English/);
+  assert.doesNotMatch(subjects, /Mathematics/);
+  assert.match(subjects, /Marks are read-only until this book is reopened/);
+  await assert.rejects(
+    tutors.click('tutor-subject-open', { dataset: { id: '2' } }, teacher),
+    /not assigned to this subject in this class/
+  );
+  await tutors.click('tutor-subject-open', { dataset: { id: '1' } }, teacher);
+  const teacherSheet = tutors.render(data, teacher);
+  assert.match(teacherSheet, /Closed · Read-only/);
+  assert.match(teacherSheet, /data-score-input[^>]*disabled/);
+
+  const superAdmin = {
+    ...teacher,
+    user: { id: 1, name: 'School Owner', role: 'super_admin', permissions: [] }
+  };
+  tutors.render(data, superAdmin);
+  await tutors.click('tutor-books', { dataset: { type: 'assessment' } }, superAdmin);
+  await tutors.click('tutor-book-open', { dataset: { id: '1' } }, superAdmin);
+  await tutors.click('tutor-subject-open', { dataset: { id: '1' } }, superAdmin);
+  const superAdminSheet = tutors.render(data, superAdmin);
+  assert.match(superAdminSheet, /Closed · Super Admin editable/);
+  assert.doesNotMatch(superAdminSheet, /data-score-input[^>]*disabled/);
+});
+
+test('non-Super Admin user forms can assign only their own class-subject scope', async () => {
+  const portals = loadPortals();
+  const data = {
+    users: [], classes: ['Basic 1', 'Basic 2'],
+    subjects: [
+      { name: 'English', code: 'ENG', class_level: 'Basic 1' },
+      { name: 'Mathematics', code: 'MATH', class_level: 'Basic 2' }
+    ]
+  };
+  const environment = {
+    data,
+    user: {
+      id: 2, name: 'Teaching Administrator', role: 'administrator',
+      permissions: ['administrator', 'tutors'], teachingAssignments: { 'Basic 1': ['ENG'] }
+    },
+    portals: [{ id: 'administrator', label: 'Administrator' }, { id: 'tutors', label: 'Tutors' }]
+  };
+
+  await portals.administrator.click('admin-open-user-create', { dataset: {} }, environment);
+  const form = portals.testModalRoot.innerHTML;
+  assert.match(form, /name="teachingAssignments"/);
+  assert.match(form, /Basic 1/);
+  assert.match(form, /English \(ENG\)/);
+  assert.doesNotMatch(form, /Basic 2|Mathematics|MATH/);
 });
 
 test('academic grading follows the preschool, Basic, JHS, and aggregate scales', () => {
@@ -365,9 +460,15 @@ test('Students renders query controls and restricts statistics to the Super Admi
   const superAdmin = { user: { id: 1, role: 'super_admin' }, data, schoolName: 'Sample School', render() {} };
   const markup = students.render(data, superAdmin);
   assert.match(markup, /Select columns to display/);
-  assert.match(markup, /Student Stats/);
+  assert.match(markup, /class="button warning student-stats-button" data-action="student-statistics"/);
+  assert.match(markup, /<svg class="student-stats-icon" viewBox="0 0 20 20"/);
+  assert.match(markup, />Student Stats<\/span>/);
+  assert.doesNotMatch(markup, /Add student|new-student|student-save|edit-student|student-delete|<th>Actions<\/th>/i);
   assert.match(markup, /Complete/);
   assert.match(markup, /Select all/);
+  assert.equal(await students.click('new-student', { dataset: {} }, superAdmin), false);
+  assert.equal(await students.click('edit-student', { dataset: { id: '1' } }, superAdmin), false);
+  assert.equal(await students.click('student-delete', { dataset: { id: '1' } }, superAdmin), false);
 
   await students.click('toggle-all-columns', { dataset: {} }, superAdmin);
   assert.match(students.render(data, superAdmin), /Restore default columns/);
@@ -380,6 +481,8 @@ test('Students renders query controls and restricts statistics to the Super Admi
   await assert.rejects(students.click('student-statistics', { dataset: {} }, {
     ...superAdmin, user: { id: 2, role: 'staff' }
   }), /restricted to the Super Admin/);
+  const staffMarkup = students.render(staff.data, staff);
+  assert.doesNotMatch(staffMarkup, /student-statistics|Student Stats|Add student/i);
   await students.click('student-statistics', { dataset: {} }, superAdmin);
   assert.match(students.render(data, superAdmin), /Grand Total Summary/);
   assert.match(students.render(staff.data, staff), /Students · Query Builder/);
@@ -443,19 +546,40 @@ test('initial setup collects required identity and optional school details witho
   assert.doesNotMatch(html, /firebase|fonts\.googleapis|cdnjs\.cloudflare/);
 });
 
-test('Administrator exposes the complete school profile as editable settings', () => {
-  const administrator = loadPortals().administrator;
-  const markup = administrator.render({
-    users: [], classes: [], subjects: [],
+test('Administrator groups school settings into feature cards that open focused modals', async () => {
+  const portals = loadPortals();
+  const administrator = portals.administrator;
+  const data = {
+    users: [{
+      id: 2, name: 'Staff Member', email: 'staff@example.com', role: 'staff', active: true,
+      department: 'Teaching', permissions: ['admissions'], assignedClasses: ['Basic 1'], assignedSubjects: ['ENG'],
+      teachingAssignments: { 'Basic 1': ['ENG'] }
+    }],
+    classes: ['Basic 1'],
+    subjects: [{ name: 'English Language', code: 'ENG' }],
     schoolProfile: { schoolName: 'Sample School', motto: 'Learning for life', useHeadmasterSignature: true }
-  }, {
+  };
+  const environment = {
+    data,
     user: { id: 1, name: 'Owner', role: 'super_admin', permissions: [] },
-    portals: [{ id: 'administrator', label: 'Administrator' }],
+    portals: [{ id: 'admissions', label: 'Admissions' }, { id: 'administrator', label: 'Administrator' }],
     state: { branding: { logos: { primary: 'data:image/png;base64,AA==' } } },
     schoolName: 'Sample School',
     license: { canWrite: true, message: 'Active' }
-  });
-  assert.match(markup, /data-form="school-profile"/);
+  };
+  const markup = administrator.render(data, environment);
+  for (const action of [
+    'admin-open-profile', 'admin-open-classes', 'admin-open-user-create', 'admin-open-users', 'admin-open-license'
+  ]) {
+    assert.match(markup, new RegExp(`data-action="${action}"`), `${action} has a feature card`);
+  }
+  assert.doesNotMatch(markup, /data-form="school-profile"|data-form="school-class"|data-form="user-create"|data-filter="admin-users"/);
+  assert.match(markup, /School Classes/);
+  assert.match(markup, /1 active · 0 inactive/);
+
+  await administrator.click('admin-open-profile', { dataset: {} }, environment);
+  const profileModal = portals.testModalRoot.innerHTML;
+  assert.match(profileModal, /data-form="school-profile"/);
   for (const field of [
     'schoolName', 'motto', 'ownershipType', 'schoolCode', 'physicalAddress', 'digitalAddress',
     'postalAddress', 'circuit', 'district', 'primaryPhone', 'secondaryPhone', 'whatsappNumber',
@@ -463,6 +587,28 @@ test('Administrator exposes the complete school profile as editable settings', (
     'headmasterSignature', 'bursarName', 'officialStamp', 'bankAccountName', 'bankName',
     'bankBranch', 'bankAccountNumber', 'momoNumber', 'merchantId', 'tin'
   ]) {
-    assert.match(markup, new RegExp(`name="${field}"`), `${field} is editable`);
+    assert.match(profileModal, new RegExp(`name="${field}"`), `${field} is editable`);
   }
+
+  await administrator.click('admin-open-classes', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /data-form="school-class"/);
+  assert.match(portals.testModalRoot.innerHTML, /Basic 1/);
+
+  await administrator.click('admin-open-user-create', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /data-form="user-create"/);
+  assert.match(portals.testModalRoot.innerHTML, /name="teachingAssignments"/);
+  assert.match(portals.testModalRoot.innerHTML, /value="\[&quot;Basic 1&quot;,&quot;ENG&quot;\]"/);
+
+  await administrator.click('admin-open-users', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /data-filter="admin-users"/);
+  assert.match(portals.testModalRoot.innerHTML, /data-search="staff member staff@example\.com/);
+  assert.match(portals.testModalRoot.innerHTML, /Basic 1: ENG/);
+  assert.match(portals.testModalRoot.innerHTML, /data-action="edit-user"/);
+  await administrator.click('edit-user', { dataset: { id: '2' } }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /name="teachingAssignments"/);
+  assert.match(portals.testModalRoot.innerHTML, /value="\[&quot;Basic 1&quot;,&quot;ENG&quot;\]"\s*checked/);
+
+  await administrator.click('admin-open-license', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /data-action="export-license-request"/);
+  assert.match(portals.testModalRoot.innerHTML, /data-action="backup-school-database"/);
 });

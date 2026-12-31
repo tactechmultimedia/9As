@@ -37,6 +37,17 @@
     return `${type?.singular || 'Tutor book'}${book.book_type === 'mock' ? ` · ${book.mock_number}` : ''}`;
   }
 
+  function assignedSubjects(user, className) {
+    if (user?.role === 'super_admin') return null;
+    if (user?.teachingAssignments) return user.teachingAssignments[className] || [];
+    return user?.assignedClasses?.includes(className) ? user.assignedSubjects || [] : [];
+  }
+
+  function canUseSubject(user, className, subjectCode) {
+    const assigned = assignedSubjects(user, className);
+    return assigned === null || assigned.some((code) => code.toLocaleLowerCase() === subjectCode.toLocaleLowerCase());
+  }
+
   function typeNav() {
     return `<nav class="tutor-type-nav" aria-label="Tutor books">
       <button class="${state.view === 'dashboard' ? 'active' : ''}" data-action="tutor-dashboard">Dashboard</button>
@@ -54,14 +65,25 @@
       <button class="tutor-action-card tutor-${key}" data-action="tutor-books" data-type="${key}">
         <span class="tutor-card-icon">${key === 'assessment' ? 'AS' : key === 'exam' ? 'EX' : 'MK'}</span>
         <span class="tutor-card-content"><strong>${type.label}</strong>
-          <small>Create and manage ${type.label.toLowerCase()} by term and class.</small></span>
+          <small>${env.user?.role === 'super_admin'
+            ? `Create and manage ${type.label.toLowerCase()} by term and class.`
+            : `Open ${type.label.toLowerCase()} books for your assigned classes and subjects.`}</small></span>
         <span class="tutor-card-count">${counts[key]} book${counts[key] === 1 ? '' : 's'}</span>
       </button>`).join('');
     const recent = data.books.slice(0, 5);
+    const role = env.user?.role === 'super_admin' ? 'Super Admin' : env.user?.role === 'administrator' ? 'Administrator' : 'Teacher';
+    const assignmentSummary = env.user?.role === 'super_admin' ? 'All classes and subjects'
+      : Object.entries(env.user?.teachingAssignments || {}).map(([className, subjects]) =>
+        `${className} (${subjects.join(', ') || 'no subjects'})`).join(' · ') || 'No classes assigned';
+    const hasTutorAssignments = env.user?.role === 'super_admin'
+      || Object.values(env.user?.teachingAssignments || {}).some((subjects) => subjects.length);
     return `<section class="tutor-welcome"><div><span class="tutor-eyebrow">Teaching workspace</span>
-        <h3>Record marks class by class</h3>
-        <p>Select a book type, open a class, choose a subject, then enter marks for the class list.</p></div>
+        <h3>Welcome, ${ui.escape(env.user?.name || role)}</h3>
+        <p>Choose a book type, select an assigned class and subject, then enter marks for the class list.</p>
+        <span class="tutor-role-badge">${ui.escape(role)}</span>
+        <span class="tutor-assignment-summary">${ui.escape(assignmentSummary)}</span></div>
         <strong>${data.students.length}<small>active students</small></strong></section>
+      ${hasTutorAssignments ? '' : `<div class="tutor-lock-note" role="status">Tutors access is enabled, but no class and subject assignments are available. Contact the Super Admin.</div>`}
       <section class="tutor-action-grid">${cards}
         <button class="tutor-action-card tutor-report" data-action="tutor-reports">
           <span class="tutor-card-icon">RP</span><span class="tutor-card-content"><strong>Book progress</strong>
@@ -91,28 +113,31 @@
             <button class="button danger small" data-action="tutor-book-status" data-id="${book.id}" data-status="Archived">Archive</button>`
             : canManage ? `<button class="button accent small" data-action="tutor-book-status" data-id="${book.id}" data-status="Open">Restore</button>` : ''}
         </div></td></tr>`;
-    }).join('') : ui.emptyRow(7, 'No books found', 'Create a book to start recording marks.');
+    }).join('') : ui.emptyRow(7, 'No books found', canManage
+      ? 'Create a book to start recording marks.' : 'No books are available for your assigned classes.');
     return `<div class="table-wrap"><table><thead><tr><th>Book</th><th>Term / year</th><th>Class</th>
       <th>Students</th><th>Marks</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   function assessmentBookCards(books, canManage = false) {
     if (!books.length) {
-      return '<div class="tutor-assessment-empty"><strong>No Assessment Books Found</strong><span>Create an assessment book to start recording marks.</span></div>';
+      return `<div class="tutor-assessment-empty"><strong>No books found</strong><span>${canManage
+        ? 'Create a book to start recording marks.' : 'No books are available for your assigned classes.'}</span></div>`;
     }
     return `<div class="tutor-assessment-book-grid">${books.map((book) => {
       const search = [book.term, book.school_year, book.class_name, book.status].join(' ').toLowerCase();
       const status = book.status.toLowerCase();
-      const controls = `<button class="button tutor-assessment-open" data-action="tutor-book-open" data-id="${book.id}">Open class</button>
+      const controls = `<button class="button tutor-assessment-open" data-action="tutor-book-open" data-id="${book.id}">Select Class</button>
         ${canManage && book.status !== 'Archived' ? `<button class="button secondary small"
           data-action="tutor-book-status" data-id="${book.id}" data-status="${book.status === 'Open' ? 'Closed' : 'Open'}">
           ${book.status === 'Open' ? 'Close book' : 'Reopen'}</button>
           <button class="button danger small" data-action="tutor-book-status" data-id="${book.id}" data-status="Archived">Archive</button>`
           : canManage ? `<button class="button accent small" data-action="tutor-book-status" data-id="${book.id}" data-status="Open">Restore</button>` : ''}`;
       return `<article class="tutor-assessment-book-card" data-search="${ui.escape(search)}">
-        <div class="tutor-assessment-book-top"><span class="tutor-assessment-book-icon" aria-hidden="true">AB</span>
+        <div class="tutor-assessment-book-top"><span class="tutor-assessment-book-icon ${ui.escape(book.book_type)}" aria-hidden="true">
+          ${book.book_type === 'assessment' ? 'AS' : book.book_type === 'exam' ? 'EX' : 'MK'}</span>
           <span class="tutor-assessment-book-status ${ui.escape(status)}">${ui.escape(book.status)}</span></div>
-        <h4>Assessment Book</h4><p class="tutor-assessment-book-term">${ui.escape(book.term)} · ${ui.escape(book.school_year)}</p>
+        <h4>${ui.escape(bookTitle(book))}</h4><p class="tutor-assessment-book-term">${ui.escape(book.term)} · ${ui.escape(book.school_year)}</p>
         <div class="tutor-assessment-book-meta">
           <span><small>Class</small><strong>${ui.escape(book.class_name)}</strong></span>
           <span><small>Students</small><strong>${book.student_count}</strong></span>
@@ -152,25 +177,28 @@
     const books = data.books.filter((book) => book.book_type === state.bookType);
     const assessmentView = state.bookType === 'assessment';
     return `<div class="tutor-page-heading"><div><h3>${type.label}</h3>
-        <p>Create or open ${assessmentView ? 'an' : 'a'} ${type.singular.toLowerCase()} for a class and term.</p></div>
+        <p>${env.user?.role === 'super_admin'
+          ? `Create and manage ${type.label.toLowerCase()} books by class and term.`
+          : `Select a book for one of your assigned classes.`}</p></div>
         <span class="tutor-count-pill">${books.length} book${books.length === 1 ? '' : 's'}</span></div>
-      <section class="panel${assessmentView ? ' tutor-assessment-create' : ''}"><div class="panel-head"><div><h3>${assessmentView ? 'Create New Assessment Book' : `Create ${ui.escape(type.singular)}`}</h3>
+      ${env.user?.role === 'super_admin' ? `<section class="panel${assessmentView ? ' tutor-assessment-create' : ''}"><div class="panel-head"><div><h3>${assessmentView ? 'Create New Assessment Book' : `Create ${ui.escape(type.singular)}`}</h3>
           <p>Choose the year, term, and class for this book.</p></div>${assessmentView && env.user?.role === 'super_admin' ? '<span class="tutor-assessment-admin-badge">Super Admin</span>' : ''}</div>
-        <div class="panel-body">${createBookForm(data, env)}</div></section>
+        <div class="panel-body">${createBookForm(data, env)}</div></section>` : ''}
       <section class="panel${assessmentView ? ' tutor-assessment-books' : ''}"><div class="panel-head"><div><h3>${assessmentView ? 'All Assessment Books' : `${type.label} books`}</h3>
           <p>${books.length} book${books.length === 1 ? '' : 's'} recorded</p></div>
           <input class="search-input" data-filter="${assessmentView ? 'tutor-assessment-books' : 'tutor-books'}" placeholder="Search ${assessmentView ? 'books by term, year, or class' : 'books'}" aria-label="Search books"></div>
-        ${assessmentView ? assessmentBookCards(books, env.user?.role === 'super_admin') : bookTable(books, env.user?.role === 'super_admin')}
+        ${assessmentBookCards(books, env.user?.role === 'super_admin')}
       </section>`;
   }
 
-  function subjectPage(data) {
+  function subjectPage(data, env) {
     const book = state.bookData?.book;
     if (!book) return '<section class="panel"><p class="muted">Choose a book to view its class subjects.</p></section>';
     const type = bookTypes[book.book_type];
     const studentIds = new Set(state.bookData.students.map((student) => student.id));
     const subjects = state.bookData.subjects.filter((subject) =>
-      !subject.class_level || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase());
+      (!subject.class_level || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase())
+      && canUseSubject(env.user, book.class_name, subject.code));
     const cards = subjects.length ? subjects.map((subject) => {
       const count = state.bookData.scores.filter((score) =>
         score.subject_id === subject.id && studentIds.has(score.student_id)).length;
@@ -179,6 +207,7 @@
       const search = `${subject.code} ${subject.name}`.toLowerCase();
       return `<button class="tutor-subject-card" data-action="tutor-subject-open" data-id="${subject.id}" data-search="${ui.escape(search)}">
         <span class="tutor-subject-code" aria-hidden="true">${ui.escape(subject.code.slice(0, 3))}</span>
+        <span class="tutor-card-arrow" aria-hidden="true">›</span>
         <span class="tutor-subject-copy"><strong>${ui.escape(subject.name)}</strong>
           <small>${count} of ${expected} marks entered</small></span>
         <span class="tutor-progress"><span style="width:${percent}%"></span></span></button>`;
@@ -190,16 +219,19 @@
           <span>${state.bookData.students.length} active students</span>
         </div></div>
         <button class="button secondary" data-action="tutor-back-books">Back to ${type.label}</button></div>
-      ${book.status === 'Open' ? '' : `<div class="tutor-lock-note">${ui.escape(book.status)} book · Marks are read-only until this book is reopened.</div>`}
+      ${book.status === 'Open' || (book.status === 'Closed' && env.user?.role === 'super_admin') ? ''
+      : `<div class="tutor-lock-note">${ui.escape(book.status)} book · Marks are read-only until this book is reopened.</div>`}
       <div class="tutor-assessment-search"><input class="search-input" data-filter="tutor-subjects" placeholder="Search subjects..." aria-label="Search subjects"></div>
       <section class="tutor-subject-grid">${cards}</section>`;
   }
 
-  function scoreSheet() {
+  function scoreSheet(env) {
     const { book, students, scores } = state.bookData;
     const subject = state.bookData.subjects.find((item) => item.id === state.subjectId);
     if (!subject) return '<section class="panel"><p class="muted">Choose a subject to enter marks.</p></section>';
     const components = bookTypes[book.book_type].components;
+    const canEdit = book.status === 'Open'
+      || (book.status === 'Closed' && env.user?.role === 'super_admin');
     const scoreMap = new Map(scores.filter((score) => score.subject_id === subject.id)
       .map((score) => [`${score.student_id}:${score.component}`, score]));
     const progressCounts = { complete: 0, partial: 0, empty: 0 };
@@ -215,7 +247,7 @@
         return `<td><input class="tutor-score-input" type="number" min="0" max="${max}" step="0.5"
           name="score_${student.id}_${name}" value="${score ? ui.escape(score.score) : ''}" data-score-input
           data-student-id="${student.id}" data-component="${ui.escape(name)}" data-max-score="${max}"
-          ${book.status !== 'Open' ? 'disabled' : ''}
+          ${!canEdit ? 'disabled' : ''}
           aria-label="${ui.escape(`${student.first_name} ${student.last_name} ${name}`)}"></td>`;
       }).join('');
       const search = [student.student_no, student.first_name, student.other_names, student.last_name].join(' ').toLowerCase();
@@ -228,9 +260,9 @@
     }).join('') : ui.emptyRow(book.book_type === 'assessment' ? 9 : 4, 'No active students in this class',
       'Enroll students from the Admissions portal before entering marks.');
     const headers = components.map(({ name, max }) => `<th>${ui.escape(name)} <span class="subtext">/${max}</span></th>`).join('');
-    const saveButton = book.status === 'Open' && students.length
+    const saveButton = canEdit && students.length
       ? '<div class="form-actions"><button class="button" type="submit">Save marks</button></div>'
-      : book.status === 'Open' ? '' : '<p class="tutor-lock-note">This book is closed and cannot be changed.</p>';
+      : canEdit ? '' : '<p class="tutor-lock-note">This book cannot be changed with your current access.</p>';
     const heading = book.book_type === 'assessment'
       ? `<div class="tutor-assessment-page-header"><div><h3>${ui.escape(book.class_name)} · ${ui.escape(subject.name)}</h3>
           <div class="tutor-assessment-context">
@@ -245,9 +277,11 @@
       `;
     return `${heading}
       <section class="panel${book.book_type === 'assessment' ? ' tutor-assessment-sheet' : ''}">
-        <div class="panel-head tutor-assessment-table-title"><div><h3>${book.book_type === 'assessment' ? 'Assessment Scores' : `Enter ${book.book_type === 'assessment' ? 'assessment scores' : 'marks'}`}</h3>
+        <div class="panel-head tutor-assessment-table-title"><div><h3>${book.book_type === 'assessment' ? 'Assessment Scores' : `Enter marks`}</h3>
           <p>${students.length} active students · Maximum marks are shown in each column.</p></div>
-          <span class="tutor-book-state ${ui.escape(book.status.toLowerCase())}">${ui.escape(book.status === 'Open' ? 'Open · Editable' : `${book.status} · Read-only`)}</span>
+          <span class="tutor-book-state ${ui.escape(canEdit ? 'open' : book.status.toLowerCase())}">
+            ${ui.escape(book.status === 'Open' ? 'Open · Editable'
+            : canEdit ? 'Closed · Super Admin editable' : `${book.status} · Read-only`)}</span>
           <input class="search-input" data-filter="tutor-students" placeholder="Search student name or index" aria-label="Search student name or index"></div>
         <form data-form="tutor-score-sheet" data-portal="tutors" data-book-id="${book.id}" data-subject-id="${subject.id}">
           <div class="table-wrap tutor-score-table${book.book_type === 'assessment' ? ' tutor-assessment-table-wrap' : ''}"><table><thead><tr><th>#</th><th>Student</th>${headers}
@@ -262,11 +296,12 @@
       </section>`;
   }
 
-  function reportsPage(data) {
+  function reportsPage(data, env) {
     const rows = data.books.map((book) => {
       const components = bookTypes[book.book_type].components.length;
       const subjectCount = data.subjects.filter((subject) =>
-        !subject.class_level || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase()).length;
+        (!subject.class_level || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase())
+        && canUseSubject(env.user, book.class_name, subject.code)).length;
       const expected = book.student_count * subjectCount * components;
       const progress = expected ? Math.min(100, Math.round(book.score_count / expected * 100)) : 0;
       return `<tr><td>${ui.escape(bookTitle(book))}</td><td>${ui.escape(book.class_name)}</td>
@@ -291,14 +326,15 @@
     }
     let content;
     if (state.view === 'books') content = booksPage(data, env);
-    else if (state.view === 'subjects') content = subjectPage(data);
-    else if (state.view === 'records') content = scoreSheet();
-    else if (state.view === 'reports') content = reportsPage(data);
+    else     if (state.view === 'subjects') content = subjectPage(data, env);
+    else if (state.view === 'records') content = scoreSheet(env);
+    else if (state.view === 'reports') content = reportsPage(data, env);
     else content = dashboard(data, env);
     return `${ui.heading('Tutors', 'Manage assessment books, exams, and mocks with a class-by-class subject workflow.')}
       ${typeNav()}${content}
       <p class="portal-note">Assessment marks use CAT 1 / 30, CAT 2 / 30, Group work / 20, and Project work / 20.
-        Exam and mock marks are out of 100. Closed books are read-only.</p>`;
+        Exam and mock marks are out of 100. Closed books are read-only for teachers; the Super Admin can edit them.
+        Archived books remain read-only.</p>`;
   }
 
   async function submit(form, values, env) {
@@ -366,7 +402,12 @@
       return true;
     }
     if (action === 'tutor-subject-open') {
-      state.subjectId = Number(target.dataset.id);
+      const subjectId = Number(target.dataset.id);
+      const subject = state.bookData?.subjects.find((item) => item.id === subjectId);
+      if (!subject || !canUseSubject(env.user, state.bookData.book.class_name, subject.code)) {
+        throw new Error('You are not assigned to this subject in this class.');
+      }
+      state.subjectId = subjectId;
       state.view = 'records';
       env.render();
       return true;

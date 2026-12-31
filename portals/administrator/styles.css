@@ -1,3 +1,95 @@
+.admin-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.admin-feature-card {
+  align-items: flex-start;
+  background: #fff;
+  border: 2px solid transparent;
+  border-radius: 20px;
+  box-shadow: 0 9px 25px rgb(11 47 102 / 8%);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  min-height: 202px;
+  padding: 21px;
+  position: relative;
+  text-align: left;
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.admin-feature-card:hover {
+  border-color: #f9a826;
+  box-shadow: 0 17px 34px rgb(11 47 102 / 15%);
+  transform: translateY(-4px);
+}
+
+.admin-feature-card:focus-visible {
+  outline: 3px solid rgb(249 168 38 / 55%);
+  outline-offset: 3px;
+}
+
+.admin-feature-icon {
+  align-items: center;
+  background: rgb(249 168 38 / 13%);
+  border-radius: 17px;
+  color: #cc8210;
+  display: inline-flex;
+  height: 54px;
+  justify-content: center;
+  margin-bottom: 15px;
+  width: 54px;
+}
+
+.admin-feature-icon svg {
+  height: 28px;
+  width: 28px;
+}
+
+.admin-feature-copy {
+  display: grid;
+  gap: 5px;
+  padding-right: 14px;
+}
+
+.admin-feature-copy strong {
+  color: #0b2f66;
+  font-size: 15px;
+}
+
+.admin-feature-copy > span {
+  color: #4a5f7c;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.admin-feature-detail {
+  color: #80540e;
+  font-size: 10px;
+  font-weight: 750;
+  margin-top: auto;
+  padding-top: 13px;
+}
+
+.admin-feature-arrow {
+  color: #94a3b8;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1;
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  transition: color 180ms ease, transform 180ms ease;
+}
+
+.admin-feature-card:hover .admin-feature-arrow {
+  color: #0b2f66;
+  transform: translateX(3px);
+}
+
 .class-tags {
   display: flex;
   flex-wrap: wrap;
@@ -15,6 +107,36 @@
   min-width: 280px;
 }
 
+.tutor-assignment-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.tutor-assignment-class {
+  border: 1px solid var(--line, #e1e7f0);
+  border-radius: 12px;
+  margin: 0;
+  min-width: 0;
+  padding: 11px;
+}
+
+.tutor-assignment-class legend {
+  color: var(--navy, #0b2f66);
+  font-size: 12px;
+  font-weight: 750;
+  padding: 0 5px;
+}
+
+.tutor-assignment-class .check-grid {
+  gap: 6px;
+  grid-template-columns: 1fr;
+}
+
+.tutor-assignment-fields > .muted {
+  margin: 8px 0 0;
+}
+
 .license-message {
   margin: 0 0 10px;
   color: var(--ink);
@@ -27,4 +149,30 @@
   flex-wrap: wrap;
   gap: 8px;
   margin: 16px 0 10px;
+}
+
+.school-profile-panel > form > h4 {
+  margin: 0 0 14px;
+  color: var(--navy);
+  font-size: 13px;
+}
+
+@media (max-width: 1050px) {
+  .admin-feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .admin-feature-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-feature-card {
+    min-height: 180px;
+  }
+
+  .tutor-assignment-grid {
+    grid-template-columns: 1fr;
+  }
 }

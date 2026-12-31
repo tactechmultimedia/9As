@@ -55,6 +55,9 @@
 .student-query-actions-row .button { justify-content: center; }
 .button.success { color: #fff; background: #21865b; }
 .button.warning { color: var(--navy); background: var(--orange); }
+.student-stats-button { align-items: center; gap: 8px; font-weight: 750; }
+.student-stats-button:hover { background: #d99120; }
+.student-stats-icon { flex: 0 0 18px; height: 18px; width: 18px; }
 .saved-query-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .saved-query-item { display: flex; align-items: center; gap: 4px; }
 .saved-query-scope { margin-left: 5px; font-size: 9px; opacity: .8; }
@@ -68,8 +71,6 @@
 .student-query-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 11px; white-space: nowrap; }
 .student-query-table tbody tr:hover { background: #f7f9fc; }
 .query-sort-button { padding: 0; border: 0; color: inherit; background: transparent; font-size: inherit; font-weight: 700; cursor: pointer; }
-.student-query-actions { white-space: nowrap; }
-.student-query-actions .button { margin: 2px; white-space: nowrap; }
 .query-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; color: var(--muted); font-size: 11px; }
 .query-pagination-controls { display: flex; align-items: center; gap: 10px; }
 .query-page-size { display: flex; align-items: center; gap: 7px; white-space: nowrap; }

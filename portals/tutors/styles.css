@@ -10,31 +10,32 @@
 }
 
 .tutor-type-nav button {
-  border: 0;
-  border-radius: 9px;
+  border: 2px solid #0b2f66;
+  border-radius: 40px;
   background: transparent;
-  color: var(--muted, #66758a);
+  color: #0b2f66;
   cursor: pointer;
   font: inherit;
+  font-size: 0.8rem;
   font-weight: 650;
-  padding: 9px 14px;
+  padding: 7px 15px;
 }
 
 .tutor-type-nav button:hover,
 .tutor-type-nav button.active {
-  background: #edf3fa;
-  color: var(--navy, #17345b);
+  background: #0b2f66;
+  color: #fff;
 }
 
 .tutor-welcome {
   align-items: center;
-  background: linear-gradient(120deg, #102f56, #1f5688);
-  border-radius: 16px;
+  background: linear-gradient(135deg, #0b2f66, #1a4a8a);
+  border-radius: 32px;
   color: #fff;
   display: flex;
   justify-content: space-between;
   gap: 20px;
-  padding: 24px;
+  padding: 2rem 2.5rem;
 }
 
 .tutor-welcome h3 {
@@ -65,6 +66,26 @@
   font-weight: 600;
 }
 
+.tutor-role-badge {
+  background: #f9a826;
+  border-radius: 40px;
+  color: #0b2f66;
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  margin: 12px 8px 0 0;
+  padding: 5px 14px;
+}
+
+.tutor-assignment-summary {
+  color: #fff;
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+
 .tutor-eyebrow {
   color: #bcd7f3;
   font-size: 0.75rem;
@@ -76,87 +97,100 @@
 .tutor-action-grid {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 20px 0;
 }
 
 .tutor-action-card {
   align-items: center;
   background: #fff;
   border: 1px solid var(--line, #e1e7f0);
-  border-radius: 14px;
+  border-radius: 24px;
   color: inherit;
   cursor: pointer;
   display: flex;
-  gap: 14px;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
-  padding: 17px;
-  text-align: left;
+  min-height: 200px;
+  padding: 2rem 1.5rem;
+  text-align: center;
   transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
 }
 
 .tutor-action-card:hover {
-  border-color: #a9c5e3;
-  box-shadow: 0 8px 20px rgb(26 54 93 / 8%);
-  transform: translateY(-2px);
+  border-color: rgb(11 47 102 / 35%);
+  box-shadow: 0 12px 35px rgb(0 0 0 / 12%);
+  transform: translateY(-6px);
 }
 
 .tutor-card-icon,
 .tutor-subject-code {
   align-items: center;
-  background: #eaf2fb;
-  border-radius: 12px;
-  color: var(--navy, #17345b);
+  background: #dbeafe;
+  border-radius: 20px;
+  color: #1e40af;
   display: inline-flex;
-  flex: 0 0 46px;
-  font-size: 0.8rem;
+  flex: 0 0 72px;
+  font-size: 1.2rem;
   font-weight: 800;
-  height: 46px;
+  height: 72px;
   justify-content: center;
+  margin: 0 auto 2px;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+  width: 72px;
+}
+
+.tutor-action-card:hover .tutor-card-icon {
+  box-shadow: 0 8px 18px rgb(30 64 175 / 16%);
+  transform: translateY(-4px) scale(1.08) rotate(-4deg);
 }
 
 .tutor-exam .tutor-card-icon {
-  background: #e8f7f0;
-  color: #197448;
+  background: #dcfce7;
+  color: #16a34a;
 }
 
 .tutor-mock .tutor-card-icon {
-  background: #fff4e3;
-  color: #a65b00;
+  background: #fef3c7;
+  color: #d97706;
 }
 
 .tutor-report .tutor-card-icon {
-  background: #f1eafa;
-  color: #7040a0;
+  background: #ede7f6;
+  color: #7c3aed;
 }
 
 .tutor-card-content,
 .tutor-subject-copy {
   display: grid;
-  flex: 1;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+  text-align: center;
 }
 
 .tutor-card-content strong,
 .tutor-subject-copy strong {
-  color: var(--navy, #17345b);
+  color: #0b2f66;
+  font-size: 1.05rem;
 }
 
 .tutor-card-content small,
 .tutor-subject-copy small {
-  color: var(--muted, #66758a);
+  color: #4a5f7c;
   line-height: 1.4;
 }
 
 .tutor-card-count,
 .tutor-count-pill {
-  background: #f2f5f9;
+  background: #fef3c7;
   border-radius: 999px;
-  color: var(--muted, #66758a);
+  color: #865400;
   flex: 0 0 auto;
   font-size: 0.75rem;
   font-weight: 700;
-  padding: 7px 10px;
+  margin-top: auto;
+  padding: 6px 12px;
 }
 
 .tutor-page-heading {
@@ -164,7 +198,12 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  margin: 2px 0 14px;
+  background: linear-gradient(135deg, #fff, #f7faff);
+  border: 1px solid #dbe7f5;
+  border-radius: 22px;
+  box-shadow: 0 8px 22px rgb(11 47 102 / 7%);
+  margin: 2px 0 17px;
+  padding: 19px 22px;
 }
 
 .tutor-page-heading h3 {
@@ -206,62 +245,93 @@
 
 .tutor-assessment-book-grid {
   display: grid;
-  gap: 18px;
+  gap: 1.5rem;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 18px;
+  padding: 18px 0;
 }
 
 .tutor-assessment-book-card {
+  background: #fff;
+  border: 2px solid transparent;
+  border-radius: 20px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 6%);
+  cursor: default;
   min-width: 0;
   overflow: hidden;
   position: relative;
-  padding: 19px;
-  border: 1px solid #e5ebf2;
-  border-radius: 18px;
-  background: #fff;
-  box-shadow: 0 7px 20px rgb(11 47 102 / 7%);
+  padding: 1.75rem 1.5rem;
+  text-align: center;
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .tutor-assessment-book-card::before {
   position: absolute;
   inset: 0 0 auto;
-  height: 4px;
-  background: linear-gradient(90deg, #0b2f66, #f9a826);
+  height: 5px;
+  background: #1e40af;
   content: "";
   transform: scaleX(.35);
-  transform-origin: left;
+  transform-origin: center;
   transition: transform 180ms ease;
 }
 
 .tutor-assessment-book-card:hover {
-  border-color: rgb(249 168 38 / 55%);
-  box-shadow: 0 15px 32px rgb(11 47 102 / 14%);
-  transform: translateY(-4px);
+  border-color: rgb(11 47 102 / 35%);
+  box-shadow: 0 12px 35px rgb(0 0 0 / 12%);
+  transform: translateY(-6px);
 }
 
 .tutor-assessment-book-card:hover::before {
   transform: scaleX(1);
 }
 
+.tutor-assessment-book-card:nth-child(5n + 1)::before { background: #d97706; }
+.tutor-assessment-book-card:nth-child(5n + 2)::before { background: #16a34a; }
+.tutor-assessment-book-card:nth-child(5n + 3)::before { background: #7c3aed; }
+.tutor-assessment-book-card:nth-child(5n + 4)::before { background: #db2777; }
+.tutor-assessment-book-card:nth-child(5n + 5)::before { background: #0d9488; }
+.tutor-assessment-book-card:nth-child(5n + 1) { background: linear-gradient(145deg, #fff, #fffaf0); }
+.tutor-assessment-book-card:nth-child(5n + 2) { background: linear-gradient(145deg, #fff, #f3fcf6); }
+.tutor-assessment-book-card:nth-child(5n + 3) { background: linear-gradient(145deg, #fff, #faf7ff); }
+.tutor-assessment-book-card:nth-child(5n + 4) { background: linear-gradient(145deg, #fff, #fff6fb); }
+.tutor-assessment-book-card:nth-child(5n + 5) { background: linear-gradient(145deg, #fff, #f1fdfb); }
+
 .tutor-assessment-book-top {
   align-items: center;
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  margin-bottom: 12px;
+  position: relative;
+}
+
+.tutor-assessment-book-status {
+  position: absolute;
+  right: 0;
+  top: 0;
 }
 
 .tutor-assessment-book-icon {
   align-items: center;
   background: #dbeafe;
-  border-radius: 14px;
+  border-radius: 16px;
   color: #1e40af;
   display: inline-flex;
-  font-size: 14px;
+  font-size: 1.3rem;
   font-weight: 850;
-  height: 48px;
+  height: 64px;
   justify-content: center;
-  width: 48px;
+  margin: 8px auto 0;
+  width: 64px;
+}
+
+.tutor-assessment-book-icon.exam {
+  background: #dcfce7;
+  color: #16a34a;
+}
+
+.tutor-assessment-book-icon.mock {
+  background: #fef3c7;
+  color: #d97706;
 }
 
 .tutor-assessment-book-status,
@@ -299,13 +369,13 @@
 
 .tutor-assessment-book-card h4 {
   color: #0b2f66;
-  font-size: 16px;
-  margin: 15px 0 3px;
+  font-size: 1.1rem;
+  margin: 0 0 4px;
 }
 
 .tutor-assessment-book-term {
   color: #4a5f7c;
-  font-size: 12px;
+  font-size: 0.8rem;
   margin: 0;
 }
 
@@ -313,7 +383,7 @@
   display: grid;
   gap: 10px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 17px 0;
+  margin: 14px 0;
 }
 
 .tutor-assessment-book-meta span {
@@ -329,13 +399,13 @@
 
 .tutor-assessment-book-meta small {
   color: #718096;
-  font-size: 9px;
+  font-size: 0.7rem;
   margin-bottom: 3px;
 }
 
 .tutor-assessment-book-meta strong {
   color: #0b2f66;
-  font-size: 12px;
+  font-size: 0.8rem;
 }
 
 .tutor-assessment-book-actions {
@@ -343,6 +413,7 @@
   border-top: 1px solid #e5ebf2;
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 7px;
   padding-top: 13px;
 }
@@ -353,11 +424,14 @@
 
 .tutor-assessment-book-actions .tutor-assessment-open {
   background: #0b2f66;
+  border-color: #0b2f66;
+  color: #fff;
 }
 
 .tutor-assessment-book-actions .tutor-assessment-open:hover {
   color: #0b2f66;
   background: #f9a826;
+  border-color: #f9a826;
 }
 
 .tutor-assessment-empty {
@@ -380,7 +454,7 @@
   align-items: center;
   background: linear-gradient(135deg, #fff, #f7faff);
   border: 1px solid #dbe7f5;
-  border-radius: 19px;
+  border-radius: 22px;
   box-shadow: 0 8px 22px rgb(11 47 102 / 7%);
   display: flex;
   justify-content: space-between;
@@ -457,31 +531,67 @@
   align-content: start;
   background: #fff;
   border: 2px solid transparent;
-  border-radius: 18px;
+  border-radius: 20px;
   box-shadow: 0 3px 14px rgb(0 0 0 / 6%);
   color: inherit;
   cursor: pointer;
   display: grid;
-  gap: 9px 12px;
-  grid-template-columns: 58px minmax(0, 1fr);
-  padding: 17px;
-  text-align: left;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 1.75rem 1.5rem;
+  position: relative;
+  text-align: center;
   transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
 }
 
 .tutor-subject-card:hover {
   border-color: #0b2f66;
-  box-shadow: 0 11px 28px rgb(0 0 0 / 11%);
-  transform: translateY(-4px);
+  box-shadow: 0 12px 35px rgb(0 0 0 / 12%);
+  transform: translateY(-6px);
 }
 
 .tutor-subject-code {
-  border-radius: 15px;
-  flex-basis: 58px;
-  font-size: 13px;
-  height: 58px;
-  width: 58px;
+  border-radius: 16px;
+  flex-basis: 64px;
+  font-size: 1.3rem;
+  height: 64px;
+  margin: 0 auto 2px;
+  width: 64px;
 }
+
+.tutor-subject-card:nth-child(5n + 1)::before { background: #d97706; }
+.tutor-subject-card:nth-child(5n + 2)::before { background: #16a34a; }
+.tutor-subject-card:nth-child(5n + 3)::before { background: #7c3aed; }
+.tutor-subject-card:nth-child(5n + 4)::before { background: #db2777; }
+.tutor-subject-card:nth-child(5n + 5)::before { background: #0d9488; }
+.tutor-subject-card::before {
+  background: #1e40af;
+  content: "";
+  height: 5px;
+  inset: 0 0 auto;
+  position: absolute;
+  transform: scaleX(.35);
+  transform-origin: center;
+  transition: transform 180ms ease;
+}
+.tutor-subject-card:hover::before,
+.tutor-subject-card:focus-visible::before { transform: scaleX(1); }
+
+.tutor-card-arrow {
+  color: #cbd5e1;
+  font-size: 1.2rem;
+  position: absolute;
+  right: 1rem;
+  top: 1rem;
+  transition: color 180ms ease, transform 180ms ease;
+}
+.tutor-subject-card:hover .tutor-card-arrow { color: #0b2f66; transform: translateX(4px); }
+
+.tutor-subject-card:nth-child(5n + 1) { background: linear-gradient(145deg, #fff, #fffaf0); }
+.tutor-subject-card:nth-child(5n + 2) { background: linear-gradient(145deg, #fff, #f3fcf6); }
+.tutor-subject-card:nth-child(5n + 3) { background: linear-gradient(145deg, #fff, #faf7ff); }
+.tutor-subject-card:nth-child(5n + 4) { background: linear-gradient(145deg, #fff, #fff6fb); }
+.tutor-subject-card:nth-child(5n + 5) { background: linear-gradient(145deg, #fff, #f1fdfb); }
 
 .tutor-subject-card:nth-child(5n + 1) .tutor-subject-code {
   background: #fef3c7;
@@ -529,6 +639,27 @@
   min-width: 72px;
   padding: 7px 8px;
   text-align: center;
+}
+
+.tutor-page-heading .button.secondary,
+.tutor-assessment-page-header .button.secondary {
+  background: transparent;
+  border: 2px solid #0b2f66;
+  border-radius: 40px;
+  color: #0b2f66;
+}
+
+.tutor-page-heading .button.secondary:hover,
+.tutor-assessment-page-header .button.secondary:hover {
+  background: #0b2f66;
+  color: #fff;
+}
+
+.tutor-assessment-search input:focus,
+.tutor-assessment-books .search-input:focus,
+.tutor-assessment-table-title .search-input:focus {
+  border-color: #0b2f66;
+  outline: none;
 }
 
 .tutor-score-table [data-score-total],
@@ -626,6 +757,7 @@
 }
 
 @media (max-width: 980px) {
+  .tutor-action-grid,
   .tutor-assessment-book-grid,
   .tutor-subject-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -653,5 +785,10 @@
 
   .tutor-card-count {
     display: none;
+  }
+
+  .tutor-assignment-summary {
+    display: block;
+    margin-top: 8px;
   }
 }
