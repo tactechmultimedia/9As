@@ -32,6 +32,25 @@
     search: ''
   };
 
+  const dashboardIcons = {
+    students: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    teachers: '<path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01"/>',
+    assessments: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+    pending: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    exams: '<path d="m9 12 2 2 4-4"/><path d="M12 22c4.97-2.54 8-6.02 8-11V5l-8-3-8 3v6c0 4.98 3.03 8.46 8 11Z"/>',
+    mocks: '<path d="M9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+    documents: '<path d="M20 20a2 2 0 0 0 2-2V8l-6-6H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+    audit: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+    reports: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/><path d="M19 14V9h-5"/>',
+    settings: '<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9L6.1 12l1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1-.1 1.9Z"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>'
+  };
+
+  function dashboardIcon(name) {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${dashboardIcons[name]}</svg>`;
+  }
+
   function bookTitle(book) {
     const type = bookTypes[book.book_type];
     return `${type?.singular || 'Tutor book'}${book.book_type === 'mock' ? ` · ${book.mock_number}` : ''}`;
@@ -58,43 +77,84 @@
   }
 
   function dashboard(data, env) {
-    const counts = Object.fromEntries(Object.keys(bookTypes).map((type) => [
-      type, data.books.filter((book) => book.book_type === type).length
-    ]));
-    const cards = Object.entries(bookTypes).map(([key, type]) => `
-      <button class="tutor-action-card tutor-${key}" data-action="tutor-books" data-type="${key}">
-        <span class="tutor-card-icon">${key === 'assessment' ? 'AS' : key === 'exam' ? 'EX' : 'MK'}</span>
-        <span class="tutor-card-content"><strong>${type.label}</strong>
-          <small>${env.user?.role === 'super_admin'
-            ? `Create and manage ${type.label.toLowerCase()} by term and class.`
-            : `Open ${type.label.toLowerCase()} books for your assigned classes and subjects.`}</small></span>
-        <span class="tutor-card-count">${counts[key]} book${counts[key] === 1 ? '' : 's'}</span>
-      </button>`).join('');
-    const recent = data.books.slice(0, 5);
+    const now = new Date();
+    const date = new Intl.DateTimeFormat('en-GH', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    }).format(now);
+    const time = new Intl.DateTimeFormat('en-GH', {
+      hour: 'numeric', minute: '2-digit'
+    }).format(now);
     const role = env.user?.role === 'super_admin' ? 'Super Admin' : env.user?.role === 'administrator' ? 'Administrator' : 'Teacher';
     const assignmentSummary = env.user?.role === 'super_admin' ? 'All classes and subjects'
       : Object.entries(env.user?.teachingAssignments || {}).map(([className, subjects]) =>
         `${className} (${subjects.join(', ') || 'no subjects'})`).join(' · ') || 'No classes assigned';
     const hasTutorAssignments = env.user?.role === 'super_admin'
       || Object.values(env.user?.teachingAssignments || {}).some((subjects) => subjects.length);
-    return `<section class="tutor-welcome"><div><span class="tutor-eyebrow">Teaching workspace</span>
-        <h3>Welcome, ${ui.escape(env.user?.name || role)}</h3>
-        <p>Choose a book type, select an assigned class and subject, then enter marks for the class list.</p>
-        <span class="tutor-role-badge">${ui.escape(role)}</span>
-        <span class="tutor-assignment-summary">${ui.escape(assignmentSummary)}</span></div>
-        <strong>${data.students.length}<small>active students</small></strong></section>
-      ${hasTutorAssignments ? '' : `<div class="tutor-lock-note" role="status">Tutors access is enabled, but no class and subject assignments are available. Contact the Super Admin.</div>`}
-      <section class="tutor-action-grid">${cards}
-        <button class="tutor-action-card tutor-report" data-action="tutor-reports">
-          <span class="tutor-card-icon">RP</span><span class="tutor-card-content"><strong>Book progress</strong>
-            <small>Review mark-entry progress across your books.</small></span>
-          <span class="tutor-card-count">${data.books.length} total</span>
-        </button>
+    const assessmentCount = data.books.filter((book) => book.book_type === 'assessment').length;
+    const pendingCount = data.books.filter((book) => {
+      if (book.status !== 'Open') return false;
+      const subjectCount = data.subjects.filter((subject) =>
+        (!subject.class_level || subject.class_level.toLocaleLowerCase() === book.class_name.toLocaleLowerCase())
+        && canUseSubject(env.user, book.class_name, subject.code)).length;
+      const expected = Number(book.student_count || 0) * subjectCount * bookTypes[book.book_type].components.length;
+      return expected > Number(book.score_count || 0);
+    }).length;
+    const stats = [
+      { key: 'students', label: 'Active Students', value: data.students.length, color: 'blue' },
+      { key: 'teachers', label: 'Teachers',
+        value: env.user?.role === 'super_admin' ? data.teacherCount ?? 0 : '—', color: 'green' },
+      { key: 'assessments', label: 'Assessments', value: assessmentCount, color: 'orange' },
+      { key: 'pending', label: 'Pending Tasks', value: pendingCount, color: 'purple' }
+    ];
+    const actions = [
+      ...Object.entries(bookTypes).map(([key, type]) => ({
+        action: 'tutor-books', type: key, icon: key === 'assessment' ? 'assessments' : key === 'exam' ? 'exams' : 'mocks',
+        color: key === 'assessment' ? 'blue' : key === 'exam' ? 'green' : 'orange',
+        title: type.label,
+        description: env.user?.role === 'super_admin'
+          ? `Create and manage ${type.label.toLowerCase()} by term and class.`
+          : `Open ${type.label.toLowerCase()} books for your assigned classes and subjects.`,
+        badge: role
+      })),
+      { action: 'tutor-documents', icon: 'documents', color: 'purple', title: 'Documents',
+        description: 'Upload and manage school documents.', badge: role },
+      ...(env.user?.role === 'super_admin' ? [{
+        action: 'tutor-audit', icon: 'audit', color: 'red', title: 'Audit Logs',
+        description: 'View security and activity logs.', badge: 'Admin Only'
+      }] : []),
+      { action: 'tutor-reports', icon: 'reports', color: 'teal', title: 'Reports',
+        description: 'Review mark-entry progress across your books.', badge: role },
+      { action: 'tutor-settings', icon: 'settings', color: 'pink', title: 'Settings',
+        description: 'Manage your tutor preferences.', badge: role },
+      { action: 'tutor-help', icon: 'help', color: 'indigo', title: 'Help & Support',
+        description: 'Get assistance and guidance.', badge: 'Support' }
+    ];
+    const cards = actions.map((card) => `<button class="tutor-dashboard-action" type="button"
+      data-action="${card.action}"${card.type ? ` data-type="${card.type}"` : ''}>
+      <span class="tutor-dashboard-action-icon ${card.color}">${dashboardIcon(card.icon)}</span>
+      <strong>${ui.escape(card.title)}</strong><small>${ui.escape(card.description)}</small>
+      <span class="tutor-dashboard-badge ${card.badge === 'Admin Only' ? 'admin' : ''}">${ui.escape(card.badge)}</span>
+      </button>`).join('');
+    const statCards = stats.map((stat) => `<article class="tutor-dashboard-stat">
+      <span class="tutor-dashboard-stat-icon ${stat.color}">${dashboardIcon(stat.key)}</span>
+      <span><strong data-stat="${stat.key}">${stat.value}</strong><small>${ui.escape(stat.label)}</small></span>
+      </article>`).join('');
+    return `<section class="tutor-dashboard-welcome">
+        <div class="tutor-dashboard-greeting"><span class="tutor-eyebrow">Teaching workspace</span>
+          <h2>Welcome back, ${ui.escape(env.user?.name || role)}</h2>
+          <p>Here's what's happening with your classes today.</p>
+          <span class="tutor-role-badge">${ui.escape(role)}</span>
+          <span class="tutor-assignment-summary">${ui.escape(assignmentSummary)}</span>
+        </div><div class="tutor-dashboard-date"><span>${dashboardIcon('pending')}</span>
+          <strong>${ui.escape(date)}</strong><small>${ui.escape(time)}</small></div>
       </section>
-      <section class="panel"><div class="panel-head"><div><h3>Recent books</h3>
-        <p>${data.books.length} book${data.books.length === 1 ? '' : 's'} available to you</p></div></div>
-        ${bookTable(recent, env.user?.role === 'super_admin')}
-      </section>`;
+      ${hasTutorAssignments ? '' : `<div class="tutor-lock-note" role="status">Tutors access is enabled, but no class and subject assignments are available. Contact the Super Admin.</div>`}
+      <section class="tutor-dashboard-stat-grid" aria-label="Tutor statistics">${statCards}</section>
+      <div class="tutor-dashboard-section-heading"><h2><span>${dashboardIcon('reports')}</span>Quick Actions</h2>
+        <p>Click any card to get started</p></div>
+      <section class="tutor-dashboard-actions" aria-label="Tutor quick actions">${cards}
+      </section>
+      `;
   }
 
   function bookTable(books, canManage = false) {
@@ -330,11 +390,11 @@
     else if (state.view === 'records') content = scoreSheet(env);
     else if (state.view === 'reports') content = reportsPage(data, env);
     else content = dashboard(data, env);
-    return `${ui.heading('Tutors', 'Manage assessment books, exams, and mocks with a class-by-class subject workflow.')}
-      ${typeNav()}${content}
-      <p class="portal-note">Assessment marks use CAT 1 / 30, CAT 2 / 30, Group work / 20, and Project work / 20.
+    return `${state.view === 'dashboard' ? '' : ui.heading('Tutors', 'Manage assessment books, exams, and mocks with a class-by-class subject workflow.')}
+      ${state.view === 'dashboard' ? '' : typeNav()}${content}
+      ${state.view === 'dashboard' ? '' : `<p class="portal-note">Assessment marks use CAT 1 / 30, CAT 2 / 30, Group work / 20, and Project work / 20.
         Exam and mock marks are out of 100. Closed books are read-only for teachers; the Super Admin can edit them.
-        Archived books remain read-only.</p>`;
+        Archived books remain read-only.</p>`}`;
   }
 
   async function submit(form, values, env) {
@@ -386,6 +446,26 @@
       state.view = 'reports';
       env.render();
       return true;
+    }
+    if (action === 'tutor-documents') {
+      ui.openModal('Documents', '<p class="muted">Document storage is not available in the offline Tutors portal yet.</p>');
+      return true;
+    }
+    if (action === 'tutor-settings') {
+      ui.openModal('Tutor Settings', `<p class="muted">Tutor access and class-subject assignments are managed by the Super Admin.</p>
+        <p class="muted">This offline edition does not have additional tutor preferences yet.</p>`);
+      return true;
+    }
+    if (action === 'tutor-help') {
+      ui.openModal('Help & Support', `<p>For help with 9As, contact Tac Tech Multimedia.</p>
+        <p><strong>Contact Support: 0240 443 532</strong></p>`);
+      return true;
+    }
+    if (action === 'tutor-audit') {
+      if (env.user?.role !== 'super_admin') throw new Error('Only the Super Admin can view system audit logs.');
+      const administrator = window.NineAsPortals.administrator;
+      if (!administrator?.click) throw new Error('The system audit log view is unavailable.');
+      return administrator.click('admin-open-audit', target, env);
     }
     if (action === 'tutor-back-books') {
       state.bookData = null;

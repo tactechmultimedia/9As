@@ -19,6 +19,14 @@ function loadPortals() {
   }
   context.window.nineAs = {
     admissions: { listDeleted: () => [], listAudit: () => [] },
+    audit: {
+      list: async () => [{
+        id: 1, created_at: '2026-12-31 22:00:00', actor_name: 'School Owner',
+        actor_email: 'owner@example.com', portal: 'Finance', action: 'Payment recorded',
+        entity_type: 'Payment', entity_id: '17', details: 'Receipt 9AS-2026-000017',
+        outcome: 'success', source_channel: 'finance:record-payment'
+      }]
+    },
     academics: { importTutorScores: async () => ({}) },
     tutors: {
       getBook: async () => ({
@@ -152,6 +160,72 @@ test('Tutors follows SMS book, class, subject, and marks-sheet steps with role-l
   const staffMarkup = tutors.render(data, staff);
   assert.doesNotMatch(staffMarkup, /data-form="tutor-book"/);
   assert.doesNotMatch(staffMarkup, /data-action="tutor-book-status"/);
+});
+
+test('Tutors dashboard mirrors the SMS quick-action layout with scoped stats and admin-only audit logs', async () => {
+  const portals = loadPortals();
+  const tutors = portals.tutors;
+  const data = {
+    teacherCount: 1,
+    books: [
+      { id: 1, book_type: 'assessment', class_name: 'Basic 1', status: 'Open', student_count: 2, score_count: 3 },
+      { id: 2, book_type: 'exam', class_name: 'Basic 1', status: 'Open', student_count: 2, score_count: 2 },
+      { id: 3, book_type: 'mock', class_name: 'Basic 1', status: 'Closed', student_count: 2, score_count: 0 }
+    ],
+    classes: ['Basic 1'],
+    students: [
+      { id: 1, first_name: 'Ama', last_name: 'Owusu', class_name: 'Basic 1' },
+      { id: 2, first_name: 'Kojo', last_name: 'Mensah', class_name: 'Basic 1' }
+    ],
+    subjects: [
+      { id: 1, name: 'English', code: 'ENG', class_level: 'Basic 1' },
+      { id: 2, name: 'Mathematics', code: 'MATH', class_level: 'Basic 1' }
+    ]
+  };
+  const environment = {
+    data,
+    user: {
+      id: 4, name: 'Class Teacher', role: 'staff',
+      teachingAssignments: { 'Basic 1': ['ENG'] }
+    },
+    call: (operation, ...args) => operation(...args),
+    render() {}
+  };
+
+  const markup = tutors.render(data, environment);
+  assert.match(markup, /Welcome back, Class Teacher/);
+  assert.match(markup, /data-stat="students">2/);
+  assert.match(markup, /data-stat="teachers">—/);
+  assert.match(markup, /data-stat="assessments">1/);
+  assert.match(markup, /data-stat="pending">1/);
+  for (const action of [
+    'tutor-books" data-type="assessment', 'tutor-books" data-type="exam',
+    'tutor-books" data-type="mock', 'tutor-documents', 'tutor-reports',
+    'tutor-settings', 'tutor-help'
+  ]) {
+    assert.match(markup, new RegExp(`data-action="${action}`));
+  }
+  assert.doesNotMatch(markup, /data-action="tutor-audit"/);
+
+  await tutors.click('tutor-documents', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /not available in the offline Tutors portal yet/);
+  await tutors.click('tutor-help', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /Contact Support: 0240 443 532/);
+  await assert.rejects(
+    tutors.click('tutor-audit', { dataset: {} }, environment),
+    /Only the Super Admin/
+  );
+
+  const superAdmin = {
+    ...environment,
+    user: { id: 1, name: 'School Owner', role: 'super_admin' }
+  };
+  const adminMarkup = tutors.render(data, superAdmin);
+  assert.match(adminMarkup, /data-action="tutor-audit"/);
+  assert.match(adminMarkup, /data-stat="teachers">1/);
+  await tutors.click('tutor-audit', { dataset: {} }, superAdmin);
+  assert.match(portals.testModalRoot.innerHTML, /System Audit Logs/);
+  assert.match(portals.testModalRoot.innerHTML, /Payment recorded/);
 });
 
 test('Tutors hides unassigned subjects and prevents non-Super Admins from creating books', async () => {
@@ -565,7 +639,8 @@ test('Administrator groups school settings into feature cards that open focused 
     portals: [{ id: 'admissions', label: 'Admissions' }, { id: 'administrator', label: 'Administrator' }],
     state: { branding: { logos: { primary: 'data:image/png;base64,AA==' } } },
     schoolName: 'Sample School',
-    license: { canWrite: true, message: 'Active' }
+    license: { canWrite: true, message: 'Active' },
+    call: (operation, ...args) => operation(...args)
   };
   const markup = administrator.render(data, environment);
   for (const action of [
@@ -573,6 +648,11 @@ test('Administrator groups school settings into feature cards that open focused 
   ]) {
     assert.match(markup, new RegExp(`data-action="${action}"`), `${action} has a feature card`);
   }
+  assert.match(markup, /data-action="admin-open-audit"/);
+  assert.doesNotMatch(administrator.render(data, {
+    ...environment,
+    user: { id: 3, name: 'Manager', role: 'staff', permissions: ['administrator'] }
+  }), /data-action="admin-open-audit"/);
   assert.doesNotMatch(markup, /data-form="school-profile"|data-form="school-class"|data-form="user-create"|data-filter="admin-users"/);
   assert.match(markup, /School Classes/);
   assert.match(markup, /1 active · 0 inactive/);
@@ -595,9 +675,50 @@ test('Administrator groups school settings into feature cards that open focused 
   assert.match(portals.testModalRoot.innerHTML, /Basic 1/);
 
   await administrator.click('admin-open-user-create', { dataset: {} }, environment);
-  assert.match(portals.testModalRoot.innerHTML, /data-form="user-create"/);
-  assert.match(portals.testModalRoot.innerHTML, /name="teachingAssignments"/);
-  assert.match(portals.testModalRoot.innerHTML, /value="\[&quot;Basic 1&quot;,&quot;ENG&quot;\]"/);
+  const createUserMarkup = portals.testModalRoot.innerHTML;
+  assert.match(createUserMarkup, /data-form="user-create"/);
+  assert.match(createUserMarkup, /value="teacher"/);
+  assert.match(createUserMarkup, /Admissions/);
+  assert.match(createUserMarkup, /Academics/);
+  assert.match(createUserMarkup, /name="teachingAssignments"/);
+  assert.match(createUserMarkup, /value="\[&quot;Basic 1&quot;,&quot;ENG&quot;\]"/);
+  const teacherPermission = { checked: false };
+  const departmentSelect = { required: true };
+  const departmentField = { hidden: false, querySelector: () => departmentSelect };
+  const permissionField = { hidden: false, querySelector: () => teacherPermission };
+  const assignmentField = { hidden: true };
+  const superAdminAccess = { hidden: true };
+  const roleSelect = { value: 'teacher' };
+  const createForm = {
+    querySelector(selector) {
+      return {
+        '[data-user-account-type]': roleSelect,
+        '[data-user-role-field="department"]': departmentField,
+        '[data-user-role-field="permissions"]': permissionField,
+        '[data-user-role-field="super-admin-access"]': superAdminAccess,
+        '[data-user-role-field="assignments"]': assignmentField
+      }[selector];
+    }
+  };
+  const roleChange = { target: { closest: () => createForm } };
+  assert.equal(administrator.change(roleChange), true);
+  assert.equal(departmentField.hidden, true);
+  assert.equal(departmentSelect.required, false);
+  assert.equal(teacherPermission.checked, true);
+  assert.equal(assignmentField.hidden, false);
+
+  roleSelect.value = 'super_admin';
+  administrator.change(roleChange);
+  assert.equal(departmentField.hidden, true);
+  assert.equal(permissionField.hidden, true);
+  assert.equal(superAdminAccess.hidden, false);
+  assert.equal(assignmentField.hidden, true);
+
+  await administrator.click('admin-open-audit', { dataset: {} }, environment);
+  assert.match(portals.testModalRoot.innerHTML, /System Audit Logs/);
+  assert.match(portals.testModalRoot.innerHTML, /data-filter="admin-audit"/);
+  assert.match(portals.testModalRoot.innerHTML, /Payment recorded/);
+  assert.match(portals.testModalRoot.innerHTML, /finance:record-payment/);
 
   await administrator.click('admin-open-users', { dataset: {} }, environment);
   assert.match(portals.testModalRoot.innerHTML, /data-filter="admin-users"/);

@@ -51,6 +51,208 @@ const mutatingChannels = new Set([
   'school:update-name',
   'school:save-class'
 ]);
+const untrackedChannels = new Set([
+  'app:bootstrap-status',
+  'app:license-status',
+  'app:school-setup-data',
+  'app:school-branding',
+  'app:current-user',
+  'system-audit:list'
+]);
+const auditPortalLabels = {
+  admissions: 'Admissions',
+  students: 'Students',
+  academics: 'Academics',
+  finance: 'Finance',
+  tutors: 'Tutors',
+  users: 'Administrator',
+  school: 'Administrator',
+  license: 'Administrator',
+  auth: 'System',
+  dashboard: 'Dashboard'
+};
+const auditActionLabels = {
+  'auth:setup-admin': 'Initial Super Admin account created',
+  'auth:login': 'Signed in',
+  'auth:logout': 'Signed out',
+  'dashboard:get': 'Opened dashboard',
+  'admissions:list': 'Opened Admissions portal',
+  'students:list': 'Opened Students portal',
+  'academics:get': 'Opened Academics portal',
+  'finance:get': 'Opened Finance portal',
+  'tutors:get': 'Opened Tutors portal',
+  'users:list': 'Opened Administrator portal',
+  'admissions:list-deleted': 'Viewed archived student records',
+  'admissions:list-audit': 'Viewed Admissions audit history',
+  'system-audit:list': 'Viewed system audit logs',
+  'tutors:get-book': 'Opened tutor marks book',
+  'academics:import-tutor-scores': 'Loaded Tutors assessment marks for import',
+  'academics:import-tutor-exam-scores': 'Loaded Tutors exam marks for import'
+};
+const cancellableChannels = new Set([
+  'admissions:export-report',
+  'admissions:export-template',
+  'students:export-query',
+  'students:export-stats',
+  'academics:export',
+  'license:export-request',
+  'license:import',
+  'school:backup'
+]);
+
+function auditActor(event) {
+  const userId = sessions.get(event.sender.id);
+  return userId ? store.getUserById(db, userId) : null;
+}
+
+function auditPortal(channel) {
+  return auditPortalLabels[channel.split(':', 1)[0]] || 'System';
+}
+
+function auditAction(channel, outcome) {
+  if (channel === 'auth:login' && outcome === 'failure') return 'Sign-in failed';
+  if (auditActionLabels[channel]) return auditActionLabels[channel];
+  const operation = channel.split(':')[1] || channel;
+  const verb = operation.split('-').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+  return `${auditPortal(channel)}: ${verb}`;
+}
+
+function auditEntity(channel, args, data) {
+  const input = args[0] && typeof args[0] === 'object' ? args[0] : {};
+  const record = data && typeof data === 'object' ? data : {};
+  const entity = { entityType: '', entityId: '', details: '' };
+  const pickId = (...values) => values.find((value) => value !== undefined && value !== null && value !== '');
+  const setRecord = (type, id) => {
+    entity.entityType = type;
+    entity.entityId = pickId(record.id, id, '');
+  };
+  switch (channel) {
+    case 'admissions:save-student':
+    case 'admissions:set-student-status':
+    case 'admissions:set-student-deleted':
+    case 'students:save':
+    case 'students:set-status':
+    case 'students:set-deleted':
+      setRecord('Student', input.id);
+      entity.details = [
+        record.student_no && `Student index ${record.student_no}`,
+        input.status && `Status: ${input.status}`,
+        typeof input.deleted === 'boolean' && (input.deleted ? 'Record archived' : 'Record restored')
+      ].filter(Boolean).join(' · ');
+      break;
+    case 'admissions:import-students':
+      entity.entityType = 'Student import';
+      entity.details = `Imported ${Array.isArray(data) ? data.length : 0} student records`;
+      break;
+    case 'students:save-query':
+    case 'students:delete-query':
+      setRecord('Saved student query', input.id);
+      break;
+    case 'academics:save-term':
+      setRecord('Academic term', input.id);
+      entity.details = [input.name, input.schoolYear].filter(Boolean).join(' · ');
+      break;
+    case 'academics:save-subject':
+      setRecord('Subject', input.id);
+      entity.details = [input.name, input.code, input.classLevel].filter(Boolean).join(' · ');
+      break;
+    case 'academics:save-record':
+    case 'academics:save-record-sheets':
+    case 'academics:save-exam-record-sheets':
+    case 'academics:save-mocks':
+      entity.entityType = 'Academic records';
+      entity.entityId = pickId(record.id, record.termId, '');
+      entity.details = [
+        input.className,
+        input.schoolYear,
+        input.term,
+        Number.isInteger(record.saved) && `Saved ${record.saved} student record${record.saved === 1 ? '' : 's'}`
+      ].filter(Boolean).join(' · ');
+      break;
+    case 'academics:set-record-status':
+    case 'academics:set-record-deleted':
+    case 'academics:set-exam-record-status':
+    case 'academics:set-exam-record-deleted':
+    case 'academics:set-mock-status':
+    case 'academics:set-mock-deleted':
+      setRecord('Academic record', input.id);
+      if (input.status) entity.details = `Status: ${input.status}`;
+      else if (typeof input.deleted === 'boolean') entity.details = input.deleted ? 'Record archived' : 'Record restored';
+      break;
+    case 'finance:create-invoice':
+      setRecord('Invoice', '');
+      entity.details = input.studentId ? `Student record ${input.studentId}` : '';
+      break;
+    case 'finance:record-payment':
+      setRecord('Payment', '');
+      entity.details = [record.receipt_no && `Receipt ${record.receipt_no}`,
+        input.invoiceId && `Invoice ${input.invoiceId}`].filter(Boolean).join(' · ');
+      break;
+    case 'tutors:create-book':
+      setRecord('Tutor book', '');
+      entity.details = [record.book_type, record.class_name, record.school_year, record.term]
+        .filter(Boolean).join(' · ');
+      break;
+    case 'tutors:set-book-status':
+    case 'tutors:get-book':
+      setRecord('Tutor book', input.id);
+      if (input.status) entity.details = `Status: ${input.status}`;
+      break;
+    case 'tutors:save-score':
+      setRecord('Tutor score', '');
+      entity.details = record.book_id ? `Book ${record.book_id}` : '';
+      break;
+    case 'tutors:save-scores':
+      entity.entityType = 'Tutor score batch';
+      entity.entityId = input.bookId || '';
+      entity.details = `Saved ${record.saved || 0}; cleared ${record.cleared || 0} mark entries`;
+      break;
+    case 'users:create':
+      setRecord('User account', '');
+      entity.details = record.accountType ? `Role: ${record.accountType}` : '';
+      break;
+    case 'users:update':
+      setRecord('User account', input.id);
+      entity.details = typeof input.active === 'boolean'
+        ? `Account ${input.active ? 'activated' : 'deactivated'}`
+        : input.department ? `Department: ${input.department}` : 'Access settings updated';
+      break;
+    case 'school:save-class':
+      entity.entityType = 'School classes';
+      entity.details = input.name ? `Class ${input.name} added` : 'Class list updated';
+      break;
+    case 'school:save-profile':
+    case 'school:save-logos':
+      entity.entityType = 'School profile';
+      break;
+    case 'school:update-name':
+      entity.entityType = 'School profile';
+      entity.details = 'School name updated';
+      break;
+    default:
+      break;
+  }
+  return entity;
+}
+
+function recordIpcAudit(channel, event, args, data, actor, outcome) {
+  if (untrackedChannels.has(channel)) return;
+  const resolvedActor = actor
+    || (['auth:login', 'auth:setup-admin'].includes(channel) && data?.id ? data : null);
+  const attemptedEmail = channel === 'auth:login' && !resolvedActor
+    ? String(args[0]?.email || '').slice(0, 254) : '';
+  const entity = auditEntity(channel, args, data);
+  store.recordSystemAudit(db, {
+    actor: resolvedActor,
+    actorName: attemptedEmail ? 'Unverified sign-in' : undefined,
+    actorEmail: attemptedEmail || undefined,
+    portal: auditPortal(channel),
+    action: auditAction(channel, outcome),
+    ...entity,
+    outcome,
+    sourceChannel: channel
+  });
+}
 
 function createWindow() {
   const window = new BrowserWindow({
@@ -111,15 +313,33 @@ function admissionMutation(event, action, operation, describe, adminOnly = false
 
 function register(name, callback) {
   ipcMain.handle(name, async (event, ...args) => {
+    let actor = null;
     try {
+      actor = auditActor(event);
       const creatingFirstAdmin = name === 'auth:setup-admin' && store.getBootstrapStatus(db).needsSetup;
       if (mutatingChannels.has(name) && !creatingFirstAdmin) {
         const license = licenseService.getStatus();
         if (!license.canWrite) throw new Error(license.message);
       }
-      return { ok: true, data: await callback(event, ...args) };
+      const data = await callback(event, ...args);
+      const outcome = cancellableChannels.has(name) && data === null ? 'cancelled' : 'success';
+      try {
+        recordIpcAudit(name, event, args, data, actor, outcome);
+      } catch (auditError) {
+        console.error(`Audit logging failed for IPC ${name}:`, auditError);
+        return {
+          ok: false,
+          error: 'The operation completed, but its audit entry could not be saved. Do not retry; contact the Super Admin.'
+        };
+      }
+      return { ok: true, data };
     } catch (error) {
       console.error(`IPC ${name}:`, error);
+      try {
+        recordIpcAudit(name, event, args, null, actor, 'failure');
+      } catch (auditError) {
+        console.error(`Failure audit logging failed for IPC ${name}:`, auditError);
+      }
       return {
         ok: false,
         error: error instanceof Error ? error.message : 'The requested operation failed.'
@@ -522,6 +742,18 @@ function registerHandlers() {
   register('users:list', (event) => {
     requirePortal(event, 'administrator');
     return store.getAdministratorData(db);
+  });
+  register('system-audit:list', (event) => {
+    const actor = requireSuperAdmin(event, 'System audit logs');
+    store.recordSystemAudit(db, {
+      actor,
+      portal: 'Administrator',
+      action: 'Viewed system audit logs',
+      entityType: 'Audit log',
+      outcome: 'success',
+      sourceChannel: 'system-audit:list'
+    });
+    return store.listSystemAudit(db);
   });
   register('users:create', (event, input) => {
     const actor = requirePortal(event, 'administrator');

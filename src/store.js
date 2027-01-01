@@ -166,6 +166,8 @@ function parseUser(row) {
     : Object.fromEntries(legacyClasses.map((className) => [className, legacySubjects]));
   return {
     ...row,
+    account_type: row.account_type || (row.role === 'super_admin'
+      ? 'super_admin' : row.role === 'administrator' ? 'department_admin' : 'staff'),
     active: Boolean(row.active),
     permissions: JSON.parse(row.permissions),
     teachingAssignments,
@@ -180,6 +182,7 @@ function publicUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
+    accountType: user.account_type,
     permissions: user.permissions,
     department: user.department,
     assignedClasses: user.assignedClasses,
@@ -214,6 +217,16 @@ function canEditTutorBook(actor, book) {
 
 function getUserById(db, id) {
   return parseUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+}
+
+function allTeachingAssignments(db) {
+  const subjects = db.prepare('SELECT code, class_level FROM subjects').all();
+  return Object.fromEntries(listSchoolClasses(db).map((className) => [
+    className,
+    subjects.filter((subject) => !subject.class_level
+      || subject.class_level.toLocaleLowerCase() === className.toLocaleLowerCase())
+      .map((subject) => subject.code)
+  ]));
 }
 
 function getBootstrapStatus(db) {
@@ -407,10 +420,18 @@ function createInitialAdmin(db, input = {}) {
   const credentials = hashPassword(password);
 
   const create = db.transaction(() => {
+    const teachingAssignments = allTeachingAssignments(db);
     const result = db.prepare(`
-      INSERT INTO users (name, email, password_hash, password_salt, role, permissions)
-      VALUES (?, ?, ?, ?, 'super_admin', ?)
-    `).run(name, email, credentials.hash, credentials.salt, JSON.stringify(PORTALS));
+      INSERT INTO users (
+        name, email, password_hash, password_salt, role, account_type, permissions,
+        assigned_classes, assigned_subjects, teaching_assignments
+      ) VALUES (?, ?, ?, ?, 'super_admin', 'super_admin', ?, ?, ?, ?)
+    `).run(
+      name, email, credentials.hash, credentials.salt, JSON.stringify(PORTALS),
+      JSON.stringify(Object.keys(teachingAssignments)),
+      JSON.stringify([...new Set(Object.values(teachingAssignments).flat())]),
+      JSON.stringify(teachingAssignments)
+    );
     persistSchoolProfile(db, schoolProfile);
     return result.lastInsertRowid;
   });
@@ -869,6 +890,38 @@ function listAdmissionsAudit(db) {
   return db.prepare(`
     SELECT id, actor_name, actor_email, action, details, created_at
     FROM admissions_audit ORDER BY created_at DESC, id DESC LIMIT 1000
+  `).all();
+}
+
+function recordSystemAudit(db, input = {}) {
+  const actor = input.actor && typeof input.actor === 'object' ? input.actor : {};
+  const actorId = Number.isSafeInteger(actor.id) ? actor.id : null;
+  const actorName = optionalText(input.actorName ?? actor.name, 'Audit user', 120) || 'Unknown user';
+  const actorEmail = optionalText(input.actorEmail ?? actor.email, 'Audit email', 254).toLocaleLowerCase();
+  const portal = requiredText(input.portal, 'Audit portal', 40);
+  if (!['System', 'Dashboard', 'Admissions', 'Students', 'Academics', 'Finance',
+    'Tutors', 'Administrator'].includes(portal)) fail('Audit portal is invalid.');
+  const action = requiredText(input.action, 'Audit action', 120);
+  const entityType = optionalText(input.entityType, 'Audit record type', 80);
+  const entityId = input.entityId == null ? '' : optionalText(String(input.entityId), 'Audit record ID', 100);
+  const details = optionalText(input.details, 'Audit details', 2000);
+  const outcome = input.outcome || 'success';
+  if (!['success', 'failure', 'cancelled'].includes(outcome)) fail('Audit outcome is invalid.');
+  const sourceChannel = optionalText(input.sourceChannel, 'Audit source', 100);
+  db.prepare(`
+    INSERT INTO system_audit (
+      actor_id, actor_name, actor_email, portal, action, entity_type, entity_id,
+      details, outcome, source_channel
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(actorId, actorName, actorEmail, portal, action, entityType, entityId,
+    details, outcome, sourceChannel);
+}
+
+function listSystemAudit(db) {
+  return db.prepare(`
+    SELECT id, actor_id, actor_name, actor_email, portal, action, entity_type,
+      entity_id, details, outcome, source_channel, created_at
+    FROM system_audit ORDER BY created_at DESC, id DESC
   `).all();
 }
 
@@ -1848,11 +1901,17 @@ function getTutorPortal(db, actor) {
       .filter((row) => row.book_id === book.id && canUseTutorSubject(actor, book.class_name, row.subject_code))
       .reduce((count, row) => count + row.score_count, 0)
   }));
+  const teacherCount = actor.role === 'super_admin'
+    ? db.prepare("SELECT role, account_type, permissions FROM users WHERE active = 1").all()
+      .filter((user) => user.account_type === 'teacher'
+        || (user.role === 'staff' && JSON.parse(user.permissions || '[]').includes('tutors'))).length
+    : null;
   return {
     classes: availableClasses,
     students: db.prepare("SELECT * FROM students WHERE status = 'Active' AND deleted_at IS NULL ORDER BY class_name, last_name, first_name").all()
       .filter((student) => canUseTutorClass(actor, student.class_name)),
     subjects: db.prepare('SELECT * FROM subjects ORDER BY name COLLATE NOCASE').all().filter(canUseSubjectSomewhere),
+    teacherCount,
     books
   };
 }
@@ -2206,38 +2265,56 @@ function permissionList(input, actor) {
 }
 
 function createUser(db, actor, input = {}) {
-  if (input.role !== undefined && !['staff', 'administrator'].includes(input.role)) {
+  const accountType = input.accountType ?? (input.role === 'administrator'
+    ? 'department_admin' : input.role || 'staff');
+  if (!['super_admin', 'department_admin', 'staff', 'teacher'].includes(accountType)) {
     fail('Account type is invalid.');
   }
-  if (actor.role !== 'super_admin' && input.role === 'administrator') {
-    fail('Only the super administrator can create another administrator.');
+  if (actor.role !== 'super_admin' && ['super_admin', 'department_admin'].includes(accountType)) {
+    fail('Only the super administrator can create this account type.');
   }
   const name = personName(input.name, 'Name');
   const email = emailValue(input.email);
   const password = passwordValue(input.password);
-  const role = input.role === 'administrator' && actor.role === 'super_admin' ? 'administrator' : 'staff';
-  const permissions = permissionList(input.permissions, actor);
+  const role = accountType === 'super_admin' ? 'super_admin'
+    : accountType === 'department_admin' ? 'administrator' : 'staff';
+  const permissions = accountType === 'super_admin'
+    ? [...PORTALS] : permissionList(input.permissions, actor);
+  if (accountType === 'teacher' && !permissions.includes('tutors')) {
+    if (actor.role !== 'super_admin' && !actor.permissions.includes('tutors')) {
+      fail('You cannot assign permissions you do not have.');
+    }
+    permissions.push('tutors');
+  }
   const assignmentInput = input.teachingAssignments === undefined
     ? { classes: input.assignedClasses, subjects: input.assignedSubjects }
     : { teachingAssignments: input.teachingAssignments };
-  const assignments = validateAssignments(db, assignmentInput, actor);
+  const assignments = validateAssignments(db, accountType === 'super_admin'
+    ? { teachingAssignments: allTeachingAssignments(db) } : assignmentInput, actor);
   if (role !== 'super_admin' && permissions.includes('tutors')
     && (!assignments.classes.length || !assignments.subjects.length)) {
     fail('Tutor access requires at least one assigned class and subject.');
   }
-  const department = optionalText(input.department, 'Department', 80);
+  const department = ['staff', 'department_admin'].includes(accountType)
+    ? optionalText(input.department, 'Department', 80)
+    : '';
+  if (input.accountType !== undefined && ['staff', 'department_admin'].includes(accountType)) {
+    if (!department) fail('Choose a department for this account.');
+    if (!['admission', 'academic', 'finance'].includes(department)) fail('Department is invalid.');
+  }
   const credentials = hashPassword(password);
   const id = Number(db.prepare(`
     INSERT INTO users (
-      name, email, password_hash, password_salt, role, permissions, department,
+      name, email, password_hash, password_salt, role, account_type, permissions, department,
       assigned_classes, assigned_subjects, teaching_assignments
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     email,
     credentials.hash,
     credentials.salt,
     role,
+    accountType,
     JSON.stringify(permissions),
     department,
     JSON.stringify(assignments.classes),
@@ -2344,6 +2421,7 @@ module.exports = {
   getTutorPortal,
   getUserById,
   listAdmissionsAudit,
+  listSystemAudit,
   listActiveStudents,
   listArchivedStudents,
   listStudents,
@@ -2356,6 +2434,7 @@ module.exports = {
   saveSchoolProfile,
   importStudents,
   recordAdmissionAudit,
+  recordSystemAudit,
   saveSchoolClass,
   saveStudent,
   saveStudentQuery,

@@ -58,6 +58,7 @@ function initializeDatabase(db) {
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('super_admin', 'administrator', 'staff')),
+      account_type TEXT NOT NULL DEFAULT '',
       permissions TEXT NOT NULL DEFAULT '[]',
       department TEXT NOT NULL DEFAULT '',
       assigned_classes TEXT NOT NULL DEFAULT '[]',
@@ -133,6 +134,22 @@ function initializeDatabase(db) {
       actor_email TEXT NOT NULL,
       action TEXT NOT NULL,
       details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS system_audit (
+      id INTEGER PRIMARY KEY,
+      actor_id INTEGER,
+      actor_name TEXT NOT NULL,
+      actor_email TEXT NOT NULL DEFAULT '',
+      portal TEXT NOT NULL,
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL DEFAULT '',
+      entity_id TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      outcome TEXT NOT NULL DEFAULT 'success' CHECK (outcome IN ('success', 'failure', 'cancelled')),
+      source_channel TEXT NOT NULL DEFAULT '',
+      source_admission_id INTEGER UNIQUE,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -298,6 +315,8 @@ function initializeDatabase(db) {
     CREATE INDEX IF NOT EXISTS idx_student_saved_queries_scope
       ON student_saved_queries(visibility, user_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admissions_audit_created ON admissions_audit(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_system_audit_created ON system_audit(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_system_audit_portal ON system_audit(portal, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_academic_records_term ON academic_records(term_id);
     CREATE INDEX IF NOT EXISTS idx_academic_record_sheets_term
       ON academic_record_sheets(term_id, class_name, status, deleted_at);
@@ -348,9 +367,27 @@ function initializeDatabase(db) {
   addColumn('academic_records', 'class_score', 'REAL');
   addColumn('academic_records', 'exam_score', 'REAL');
   addColumn('users', 'department', "TEXT NOT NULL DEFAULT ''");
+  addColumn('users', 'account_type', "TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'assigned_classes', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('users', 'assigned_subjects', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('users', 'teaching_assignments', "TEXT NOT NULL DEFAULT '{}'");
+  db.prepare(`
+    UPDATE users SET account_type = CASE role
+      WHEN 'super_admin' THEN 'super_admin'
+      WHEN 'administrator' THEN 'department_admin'
+      ELSE 'staff'
+    END
+    WHERE account_type = ''
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO system_audit (
+      actor_id, actor_name, actor_email, portal, action, entity_type, details,
+      outcome, source_channel, source_admission_id, created_at
+    )
+    SELECT actor_id, actor_name, actor_email, 'Admissions', action, 'Student',
+      details, 'success', 'admissions:legacy-audit', id, created_at
+    FROM admissions_audit
+  `).run();
 
   const defaultClasses = [
     'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2',

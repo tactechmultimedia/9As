@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('nineAs', Object.freeze({
   logout: invoke('auth:logout'),
   currentUser: invoke('app:current-user'),
   dashboard: invoke('dashboard:get'),
+  audit: Object.freeze({
+    list: invoke('system-audit:list')
+  }),
   saveSchoolLogos: invoke('school:save-logos'),
   saveSchoolProfile: invoke('school:save-profile'),
   exportLicenseRequest: invoke('license:export-request'),

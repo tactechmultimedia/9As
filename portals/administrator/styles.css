@@ -107,6 +107,10 @@
   min-width: 280px;
 }
 
+[data-user-role-field][hidden] {
+  display: none !important;
+}
+
 .tutor-assignment-grid {
   display: grid;
   gap: 10px;

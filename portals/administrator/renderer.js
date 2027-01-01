@@ -8,6 +8,12 @@
     { id: 'tutors', label: 'Tutors' },
     { id: 'administrator', label: 'Administrator' }
   ];
+  const accountTypeLabels = {
+    super_admin: 'Super Administrator',
+    department_admin: 'Department Administrator',
+    staff: 'Department Staff',
+    teacher: 'Teacher'
+  };
 
   function availablePortals(env) {
     return env.portals.filter((portal) => env.user.role === 'super_admin'
@@ -20,7 +26,7 @@
     ]));
   }
 
-  function teachingAssignmentFields(data, env, selected = {}) {
+  function teachingAssignmentFields(data, env, selected = {}, hidden = true) {
     const actorAssignments = env.user.role === 'super_admin'
       ? Object.fromEntries(data.classes.map((className) => [className, data.subjects.map((subject) => subject.code)]))
       : userTeachingAssignments(env.user);
@@ -39,10 +45,43 @@
       return [`<fieldset class="tutor-assignment-class"><legend>${ui.escape(className)}</legend>
         ${ui.checks('teachingAssignments', options, selectedValues)}</fieldset>`];
     }).join('');
-    return `<div class="field full tutor-assignment-fields"><label>Teaching assignments by class</label>
+    return `<div class="field full tutor-assignment-fields" data-user-role-field="assignments" ${hidden ? 'hidden' : ''}><label>Class and subject assignments</label>
       ${groups ? `<div class="tutor-assignment-grid">${groups}</div>`
       : '<p class="muted">No class and subject assignments are available to assign.</p>'}
       <p class="muted">A user can enter marks only for the subjects selected within each assigned class.</p></div>`;
+  }
+
+  function departmentField(selected = '', required = true, hidden = false) {
+    const choices = [
+      { value: 'admission', label: 'Admissions' },
+      { value: 'academic', label: 'Academics' },
+      { value: 'finance', label: 'Finance' }
+    ];
+    if (selected && !choices.some((choice) => choice.value === selected)) {
+      choices.push({ value: selected, label: selected });
+    }
+    return `<div class="field full" data-user-role-field="department" ${hidden ? 'hidden' : ''}>
+      <label for="department">Department${required ? ' *' : ''}</label>
+      <select id="department" name="department" ${required ? 'required' : ''}>
+        ${choices.map((choice) => `<option value="${ui.escape(choice.value)}"
+          ${choice.value === selected ? 'selected' : ''}>${ui.escape(choice.label)}</option>`).join('')}
+      </select></div>`;
+  }
+
+  function accountTypeField(env) {
+    const choices = env.user.role === 'super_admin'
+      ? ['staff', 'teacher', 'department_admin', 'super_admin']
+      : ['staff', ...(env.user.permissions.includes('tutors') ? ['teacher'] : [])];
+    return `<div class="field full"><label for="accountType">Role *</label>
+      <select id="accountType" name="accountType" data-user-account-type required>
+        ${choices.map((type) => `<option value="${type}" ${type === 'staff' ? 'selected' : ''}>
+          ${accountTypeLabels[type]}</option>`).join('')}
+      </select></div>`;
+  }
+
+  function accountTypeOf(user) {
+    return user.accountType || (user.role === 'super_admin'
+      ? 'super_admin' : user.role === 'administrator' ? 'department_admin' : 'staff');
   }
 
   function readTeachingAssignments(formData) {
@@ -172,18 +211,19 @@
 
   function userCreatePanel(data, env, portals) {
     return `<section class="panel"><div class="panel-head"><div><h3>Create a user</h3>
-      <p>Tutor access requires at least one class and subject assignment.</p></div></div>
+      <p>Choose the account role to show the matching department or teaching assignments.</p></div></div>
       <div class="panel-body"><form data-form="user-create" data-portal="administrator">
         <div class="form-grid">
           ${ui.textField('Full name', 'name', '', { required: true, sanitize: 'person-name' })}
           ${ui.textField('Email address', 'email', '', { type: 'email', required: true })}
           ${ui.textField('Temporary password (10+ characters)', 'password', '', { type: 'password', required: true })}
-          ${env.user.role === 'super_admin'
-            ? ui.selectField('Account type', 'role', [{ value: 'staff', label: 'Staff' }, { value: 'administrator', label: 'School administrator' }])
-            : '<input type="hidden" name="role" value="staff">'}
-          ${ui.textField('Department', 'department')}
-          <div class="field full"><label>Portal permissions</label>
-            ${ui.checks('permissions', portals)}</div>
+          ${accountTypeField(env)}
+          ${departmentField('admission')}
+          <div class="field full" data-user-role-field="permissions">
+            <label>Portal permissions</label>${ui.checks('permissions', portals)}</div>
+          <p class="field full muted" data-user-role-field="super-admin-access" hidden>
+            Super Administrators automatically receive every portal and all current and future classes and subjects.
+          </p>
           ${(env.user.role === 'super_admin' || env.user.permissions.includes('tutors'))
             ? teachingAssignmentFields(data, env) : ''}
         </div>
@@ -200,13 +240,14 @@
       const canManage = user.role !== 'super_admin' && user.id !== env.user.id
         && (env.user.role === 'super_admin' || user.role !== 'administrator');
       const teachingAssignments = userTeachingAssignments(user);
-      const assignmentLabels = Object.entries(teachingAssignments).map(([className, subjects]) =>
+      const assignmentLabels = user.role === 'super_admin' ? ['All classes and subjects']
+        : Object.entries(teachingAssignments).map(([className, subjects]) =>
         `${className}: ${subjects.join(', ') || 'No subjects'}`);
       const assignments = assignmentLabels.join(' · ') || 'No teaching assignments';
-      const search = [user.name, user.email, user.role, user.department, ...user.permissions,
+      const search = [user.name, user.email, user.role, accountTypeOf(user), user.department, ...user.permissions,
         ...assignmentLabels, ...Object.values(teachingAssignments).flat()].join(' ').toLocaleLowerCase();
       return `<tr data-search="${ui.escape(search)}"><td><strong>${ui.escape(user.name)}</strong><span class="subtext">${ui.escape(user.email)}</span></td>
-        <td>${ui.escape(user.role.replace('_', ' '))}${user.department ? `<span class="subtext">${ui.escape(user.department)}</span>` : ''}</td>
+        <td>${ui.escape(accountTypeLabels[accountTypeOf(user)] || user.role.replace('_', ' '))}${user.department ? `<span class="subtext">${ui.escape(user.department)}</span>` : ''}</td>
         <td>${ui.badge(user.active ? 'Active' : 'Inactive')}</td>
         <td><div class="permission-list">${user.permissions.map((id) =>
           `<span class="badge">${ui.escape(portals.find((portal) => portal.id === id)?.label || id)}</span>`
@@ -216,11 +257,36 @@
           <button class="button ${user.active ? 'danger' : 'secondary'} small" data-action="toggle-user"
             data-id="${user.id}" data-active="${user.active ? 'false' : 'true'}">${user.active ? 'Deactivate' : 'Activate'}</button>` : '—'}</td>
       </tr>`;
-    }).join('') || ui.emptyRow(5, 'No user accounts', 'Create staff accounts and assign the portals they need.');
+    }).join('') || ui.emptyRow(5, 'No user accounts', 'Create accounts with the roles and portal access they need.');
     return `<section class="panel"><div class="panel-head"><div><h3>User accounts</h3><p>${data.users.length} account${data.users.length === 1 ? '' : 's'} · Super administrator access cannot be changed here.</p></div>
         <input class="search-input" data-filter="admin-users" placeholder="Search users" aria-label="Search users"></div>
         <div class="table-wrap"><table><thead><tr><th>User</th><th>Account type</th><th>Status</th><th>Portal / teaching access</th><th>Actions</th></tr></thead>
             <tbody>${users}</tbody></table></div></section>`;
+  }
+
+  function systemAuditPanel(entries) {
+    const rows = entries.map((entry) => {
+      const timestamp = entry.created_at
+        ? new Date(`${entry.created_at.replace(' ', 'T')}Z`).toLocaleString('en-GH') : '';
+      const actor = [entry.actor_name, entry.actor_email].filter(Boolean).join(' · ');
+      const detail = [entry.entity_type && `${entry.entity_type}${entry.entity_id ? ` #${entry.entity_id}` : ''}`,
+        entry.details].filter(Boolean).join(' — ');
+      const searchable = [timestamp, actor, entry.portal, entry.action, entry.outcome,
+        entry.entity_type, entry.entity_id, entry.details, entry.source_channel].join(' ').toLocaleLowerCase();
+      return `<tr data-search="${ui.escape(searchable)}">
+        <td>${ui.escape(timestamp)}</td><td>${ui.escape(actor || 'Unknown user')}</td>
+        <td>${ui.escape(entry.portal)}</td><td><strong>${ui.escape(entry.action)}</strong>
+          <span class="subtext">${ui.escape(entry.source_channel || '')}</span></td>
+        <td>${ui.badge(entry.outcome)}</td><td>${ui.escape(detail)}</td>
+      </tr>`;
+    }).join('') || ui.emptyRow(6, 'No system activity yet', 'Portal activity will appear here as users sign in and work.');
+    return `<section class="panel system-audit-panel"><div class="panel-head"><div><h3>System Audit Logs</h3>
+      <p>${entries.length} event${entries.length === 1 ? '' : 's'} · newest first. Passwords and credentials are never recorded.</p></div>
+      <input class="search-input" data-filter="admin-audit" placeholder="Search activity"
+        aria-label="Search audit activity"></div>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>User</th><th>Portal</th>
+        <th>Action</th><th>Result</th><th>Affected record / details</th></tr></thead>
+        <tbody>${rows}</tbody></table></div></section>`;
   }
 
   function featureCard(action, icon, title, description, detail) {
@@ -258,6 +324,7 @@
     const classesIcon = '<svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 9h8M8 13h5M8 17h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
     const createUserIcon = '<svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="4" stroke="currentColor" stroke-width="1.8"/><path d="M3 20c.5-3.4 2.5-5 6-5 2 0 3.5.5 4.5 1.7M19 14v7m-3.5-3.5h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const usersIcon = '<svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 20c.5-3.4 2.7-5 6.5-5s6 1.6 6.5 5M16 5a3.5 3.5 0 0 1 0 6.8M17 15c2.7.3 4.2 1.9 4.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    const auditIcon = '<svg viewBox="0 0 24 24" fill="none"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="m3 7 2-2m16 2-2-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
     const backupIcon = '<svg viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="5" rx="8" ry="3" stroke="currentColor" stroke-width="1.8"/><path d="M4 5v7c0 1.7 3.6 3 8 3m8-10v4M4 12v7c0 1.7 3.6 3 8 3m8-7v5m-3-2.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4 8c0 1.7 3.6 3 8 3" stroke="currentColor" stroke-width="1.8"/></svg>';
     const licenseDetail = license.canWrite ? 'Writing enabled' : 'Read-only access';
     const featureCards = [
@@ -268,11 +335,16 @@
         'Add and review the class levels used across the school portals.',
         `${data.classes.length} class${data.classes.length === 1 ? '' : 'es'} configured`),
       featureCard('admin-open-user-create', createUserIcon, 'Create User',
-        'Set up a staff or administrator account with appropriate access.',
+        'Create role-based accounts with the right department and access.',
         'New account'),
       featureCard('admin-open-users', usersIcon, 'User Accounts',
         'Review accounts, update permissions, and activate or deactivate users.',
         `${activeUsers} active · ${inactiveUsers} inactive`),
+      ...(env.user.role === 'super_admin'
+        ? [featureCard('admin-open-audit', auditIcon, 'System Audit Logs',
+          'Trace sign-ins and actions performed across every portal.',
+          'All portal activity')]
+        : []),
       featureCard('admin-open-license', backupIcon, 'License & Data Backup',
         'Manage activation, check license status, and create an offline database backup.',
         licenseDetail)
@@ -330,15 +402,49 @@
       : portalLabels.filter((portal) => env.user.permissions.includes(portal.id));
     ui.openModal(`Edit access · ${user.name}`, `<form data-form="user-update" data-portal="administrator" data-id="${user.id}">
       <div class="form-grid">
-        ${ui.textField('Department', 'department', user.department || '')}
+        ${departmentField(user.department || '', false,
+          !['staff', 'department_admin'].includes(accountTypeOf(user)))}
         <div class="field full"><label>Portal permissions</label>${ui.checks('permissions', canAssign, user.permissions)}</div>
         ${(env.user.role === 'super_admin' || env.user.permissions.includes('tutors'))
-          ? teachingAssignmentFields(env.data, env, user) : ''}
+          ? teachingAssignmentFields(env.data, env, user,
+            accountTypeOf(user) !== 'teacher' && !user.permissions.includes('tutors')) : ''}
       </div><div class="form-actions"><button class="button secondary" type="button" data-action="close-modal">Cancel</button>
         <button class="button" type="submit">Save access</button></div></form>`, true);
   }
 
+  function change(event) {
+    const form = event.target.closest('form[data-form="user-create"]');
+    if (!form) return false;
+    const roleSelect = form.querySelector('[data-user-account-type]');
+    if (!roleSelect) return false;
+    const accountType = roleSelect.value;
+    const department = form.querySelector('[data-user-role-field="department"]');
+    const departmentSelect = department?.querySelector('select');
+    const needsDepartment = ['staff', 'department_admin'].includes(accountType);
+    if (department) department.hidden = !needsDepartment;
+    if (departmentSelect) departmentSelect.required = needsDepartment;
+
+    const permissionsField = form.querySelector('[data-user-role-field="permissions"]');
+    const superAdminAccess = form.querySelector('[data-user-role-field="super-admin-access"]');
+    if (permissionsField) permissionsField.hidden = accountType === 'super_admin';
+    if (superAdminAccess) superAdminAccess.hidden = accountType !== 'super_admin';
+    const tutorsPermission = permissionsField?.querySelector('input[name="permissions"][value="tutors"]');
+    if (accountType === 'teacher' && tutorsPermission) tutorsPermission.checked = true;
+
+    const assignments = form.querySelector('[data-user-role-field="assignments"]');
+    if (assignments) {
+      assignments.hidden = accountType === 'super_admin'
+        || (accountType !== 'teacher' && !tutorsPermission?.checked);
+    }
+    return true;
+  }
+
   async function click(action, target, env) {
+    if (action === 'admin-open-audit') {
+      const entries = await env.call(window.nineAs.audit.list);
+      ui.openModal('System Audit Logs', systemAuditPanel(entries), true);
+      return true;
+    }
     if (['admin-open-profile', 'admin-open-classes', 'admin-open-user-create',
       'admin-open-users', 'admin-open-license'].includes(action)) {
       openFeature(action, env);
@@ -381,5 +487,5 @@
     return false;
   }
 
-  window.NineAsPortals.administrator = Object.freeze({ render, submit, click });
+  window.NineAsPortals.administrator = Object.freeze({ render, submit, click, change });
 })();

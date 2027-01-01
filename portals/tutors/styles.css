@@ -751,6 +751,243 @@
   overflow: hidden;
 }
 
+.tutor-dashboard-welcome {
+  align-items: center;
+  background: linear-gradient(115deg, #0b2f66, #173f78 62%, #24558e);
+  border-radius: 22px;
+  box-shadow: 0 12px 30px rgb(11 47 102 / 14%);
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 20px;
+  min-height: 170px;
+  padding: 28px 32px;
+}
+
+.tutor-dashboard-greeting h2 {
+  color: #fff;
+  font-size: clamp(1.35rem, 2vw, 1.8rem);
+  margin: 6px 0;
+}
+
+.tutor-dashboard-greeting p {
+  color: #d7e5f4;
+  margin: 0;
+}
+
+.tutor-dashboard-greeting .tutor-role-badge {
+  margin-top: 12px;
+}
+
+.tutor-dashboard-greeting .tutor-assignment-summary {
+  font-weight: 500;
+  margin-top: 8px;
+}
+
+.tutor-dashboard-date {
+  align-items: flex-start;
+  background: rgb(255 255 255 / 12%);
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 16px;
+  display: grid;
+  flex: 0 0 205px;
+  gap: 6px;
+  grid-template-columns: 30px 1fr;
+  padding: 16px;
+}
+
+.tutor-dashboard-date > span {
+  color: #f9a826;
+  grid-row: span 2;
+  width: 23px;
+}
+
+.tutor-dashboard-date svg {
+  height: 22px;
+  width: 22px;
+}
+
+.tutor-dashboard-date strong {
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.tutor-dashboard-date small {
+  color: #d7e5f4;
+  font-size: 0.8rem;
+}
+
+.tutor-dashboard-stat-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 24px;
+}
+
+.tutor-dashboard-stat {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #e6ebf2;
+  border-radius: 15px;
+  box-shadow: 0 5px 16px rgb(11 47 102 / 5%);
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+  padding: 17px;
+}
+
+.tutor-dashboard-stat-icon,
+.tutor-dashboard-action-icon {
+  align-items: center;
+  border-radius: 13px;
+  display: inline-flex;
+  flex: 0 0 48px;
+  height: 48px;
+  justify-content: center;
+  width: 48px;
+}
+
+.tutor-dashboard-stat-icon svg {
+  height: 24px;
+  width: 24px;
+}
+
+.tutor-dashboard-stat > span:last-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tutor-dashboard-stat strong {
+  color: #0b2f66;
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+.tutor-dashboard-stat small {
+  color: #4a5f7c;
+  font-size: 0.78rem;
+}
+
+.tutor-dashboard-stat-icon.blue,
+.tutor-dashboard-action-icon.blue { background: #dbeafe; color: #1e40af; }
+.tutor-dashboard-stat-icon.green,
+.tutor-dashboard-action-icon.green { background: #dcfce7; color: #16a34a; }
+.tutor-dashboard-stat-icon.orange,
+.tutor-dashboard-action-icon.orange { background: #fef3c7; color: #d97706; }
+.tutor-dashboard-stat-icon.purple,
+.tutor-dashboard-action-icon.purple { background: #ede7f6; color: #7c3aed; }
+.tutor-dashboard-action-icon.red { background: #fee2e2; color: #dc2626; }
+.tutor-dashboard-action-icon.teal { background: #ccfbf1; color: #0d9488; }
+.tutor-dashboard-action-icon.pink { background: #fce7f3; color: #db2777; }
+.tutor-dashboard-action-icon.indigo { background: #e0e7ff; color: #4f46e5; }
+
+.tutor-dashboard-section-heading {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.tutor-dashboard-section-heading h2 {
+  align-items: center;
+  color: #0b2f66;
+  display: flex;
+  font-size: 1.15rem;
+  gap: 9px;
+  margin: 0;
+}
+
+.tutor-dashboard-section-heading h2 span {
+  color: #f9a826;
+  display: inline-flex;
+  width: 21px;
+}
+
+.tutor-dashboard-section-heading svg {
+  height: 20px;
+  width: 20px;
+}
+
+.tutor-dashboard-section-heading p {
+  color: #4a5f7c;
+  font-size: 0.8rem;
+  margin: 0;
+}
+
+.tutor-dashboard-actions {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 18px;
+}
+
+.tutor-dashboard-action {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #e6ebf2;
+  border-radius: 18px;
+  box-shadow: 0 5px 16px rgb(11 47 102 / 5%);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 188px;
+  min-width: 0;
+  padding: 20px 14px 17px;
+  text-align: center;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.tutor-dashboard-action:hover,
+.tutor-dashboard-action:focus-visible {
+  border-color: rgb(11 47 102 / 35%);
+  box-shadow: 0 12px 28px rgb(11 47 102 / 12%);
+  outline: none;
+  transform: translateY(-4px);
+}
+
+.tutor-dashboard-action-icon {
+  border-radius: 17px;
+  flex-basis: 62px;
+  height: 62px;
+  width: 62px;
+}
+
+.tutor-dashboard-action-icon svg {
+  height: 30px;
+  width: 30px;
+}
+
+.tutor-dashboard-action > strong {
+  color: #0b2f66;
+  font-size: 0.98rem;
+}
+
+.tutor-dashboard-action > small {
+  color: #4a5f7c;
+  flex: 1;
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+
+.tutor-dashboard-badge {
+  background: #dbeafe;
+  border-radius: 999px;
+  color: #1e40af;
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 4px 11px;
+}
+
+.tutor-dashboard-badge.admin {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
 .tutor-action-grid + .panel,
 .tutor-page-heading + .panel {
   margin-top: 14px;
@@ -759,7 +996,9 @@
 @media (max-width: 980px) {
   .tutor-action-grid,
   .tutor-assessment-book-grid,
-  .tutor-subject-grid {
+  .tutor-subject-grid,
+  .tutor-dashboard-stat-grid,
+  .tutor-dashboard-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -767,13 +1006,36 @@
 @media (max-width: 680px) {
   .tutor-action-grid,
   .tutor-assessment-book-grid,
-  .tutor-subject-grid {
+  .tutor-subject-grid,
+  .tutor-dashboard-actions {
     grid-template-columns: 1fr;
   }
 
   .tutor-welcome,
   .tutor-page-heading,
-  .tutor-assessment-page-header {
+  .tutor-assessment-page-header,
+  .tutor-dashboard-welcome {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .tutor-dashboard-stat-grid {
+    gap: 9px;
+  }
+
+  .tutor-dashboard-stat {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px;
+  }
+
+  .tutor-dashboard-date {
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .tutor-dashboard-section-heading {
     align-items: flex-start;
     flex-direction: column;
   }

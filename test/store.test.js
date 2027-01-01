@@ -81,7 +81,9 @@ test('first-run setup creates one super administrator and prevents a second boot
   });
 
   assert.equal(admin.role, 'super_admin');
+  assert.equal(admin.accountType, 'super_admin');
   assert.deepEqual(admin.permissions, store.PORTALS);
+  assert.deepEqual(Object.keys(admin.teachingAssignments), store.getSchoolSetupData(db).classes);
   assert.equal(typeof store.getAdministratorData, 'function');
   assert.ok(store.getAdministratorData(db).classes.includes('Nursery 1'));
   assert.throws(() => store.saveSchoolClass(db, { name: 'basic 3' }), /already exists/);
@@ -89,6 +91,80 @@ test('first-run setup creates one super administrator and prevents a second boot
   assert.equal(store.getSchoolBranding(db).logos.primary, `data:image/png;base64,${Buffer.from(logo).toString('base64')}`);
   assert.equal(store.getSchoolProfile(db).motto, 'Learning for life');
   assert.throws(() => store.createInitialAdmin(db, {}), /already been completed/);
+  db.close();
+});
+
+test('user account roles apply department, teaching scope, and automatic Super Admin access', () => {
+  const { db, admin } = createStore();
+  store.saveSubject(db, { name: 'English', code: 'ENG', classLevel: 'Basic 1' });
+  store.saveSubject(db, { name: 'Mathematics', code: 'MATH', classLevel: 'Basic 2' });
+
+  const teacher = store.createUser(db, admin, {
+    name: 'Class Teacher',
+    email: 'class-teacher@example.com',
+    password: 'another safe password',
+    accountType: 'teacher',
+    permissions: ['admissions'],
+    teachingAssignments: { 'Basic 1': ['ENG'] }
+  });
+  assert.equal(teacher.accountType, 'teacher');
+  assert.equal(teacher.role, 'staff');
+  assert.equal(teacher.department, '');
+  assert.ok(teacher.permissions.includes('tutors'));
+  assert.deepEqual(teacher.teachingAssignments, { 'Basic 1': ['ENG'] });
+  const teacherPortal = store.getTutorPortal(db, teacher);
+  assert.deepEqual(teacherPortal.classes, ['Basic 1']);
+  assert.equal(teacherPortal.teacherCount, null);
+
+  const departmentAdmin = store.createUser(db, admin, {
+    name: 'Academic Administrator',
+    email: 'academic-admin@example.com',
+    password: 'another safe password',
+    accountType: 'department_admin',
+    department: 'academic',
+    permissions: ['academics']
+  });
+  assert.equal(departmentAdmin.role, 'administrator');
+  assert.equal(departmentAdmin.accountType, 'department_admin');
+  assert.equal(departmentAdmin.department, 'academic');
+
+  const secondAdmin = store.createUser(db, admin, {
+    name: 'Second Super Admin',
+    email: 'second-admin@example.com',
+    password: 'another safe password',
+    accountType: 'super_admin',
+    permissions: []
+  });
+  assert.equal(secondAdmin.role, 'super_admin');
+  assert.equal(secondAdmin.department, '');
+  assert.deepEqual(secondAdmin.permissions, store.PORTALS);
+  assert.equal(store.getTutorPortal(db, secondAdmin).teacherCount, 1);
+  assert.equal(secondAdmin.teachingAssignments['Basic 1'].includes('ENG'), true);
+  assert.equal(secondAdmin.teachingAssignments['Basic 2'].includes('MATH'), true);
+  store.saveSchoolClass(db, { name: 'New Class' });
+  assert.ok(store.getTutorPortal(db, secondAdmin).classes.includes('New Class'));
+
+  assert.throws(() => store.createUser(db, admin, {
+    name: 'Department Missing',
+    email: 'department-missing@example.com',
+    password: 'another safe password',
+    accountType: 'staff',
+    permissions: ['admissions']
+  }), /Choose a department/);
+  db.close();
+});
+
+test('existing user records receive a compatible account type during migration', () => {
+  const { db, admin } = createStore();
+  const user = store.createUser(db, admin, {
+    name: 'Existing Staff',
+    email: 'existing-staff@example.com',
+    password: 'another safe password',
+    permissions: ['admissions']
+  });
+  db.prepare("UPDATE users SET account_type = '' WHERE id = ?").run(user.id);
+  initializeDatabase(db);
+  assert.equal(store.listUsers(db).find((row) => row.id === user.id).accountType, 'staff');
   db.close();
 });
 
@@ -311,6 +387,40 @@ test('admissions activity is recorded and student reports honor the selected fil
   assert.throws(() => store.getAdmissionReport(db, {
     fromDate: '2026-09-03', toDate: '2026-09-01'
   }), /Start date cannot be after end date/);
+  db.close();
+});
+
+test('system audit stores actor, portal, record, outcome, and legacy Admissions history', () => {
+  const { db, admin } = createStore();
+  store.recordAdmissionAudit(db, {
+    actor: admin, action: 'Student created', details: '9AS-2026-00001'
+  });
+  initializeDatabase(db);
+
+  const legacyEntry = store.listSystemAudit(db)[0];
+  assert.equal(legacyEntry.portal, 'Admissions');
+  assert.equal(legacyEntry.action, 'Student created');
+  assert.equal(legacyEntry.actor_email, admin.email);
+  assert.equal(legacyEntry.outcome, 'success');
+
+  store.recordSystemAudit(db, {
+    actor: admin, portal: 'Finance', action: 'Payment recorded',
+    entityType: 'Payment', entityId: 17, details: 'Receipt 9AS-2026-000017',
+    sourceChannel: 'finance:record-payment'
+  });
+  store.recordSystemAudit(db, {
+    actorEmail: 'unknown@example.com', actorName: 'Unverified sign-in',
+    portal: 'System', action: 'Signed in', outcome: 'failure', sourceChannel: 'auth:login'
+  });
+  const entries = store.listSystemAudit(db);
+  assert.equal(entries.length, 3);
+  const paymentEntry = entries.find((entry) => entry.portal === 'Finance');
+  const failedLogin = entries.find((entry) => entry.outcome === 'failure');
+  assert.equal(paymentEntry.entity_id, '17');
+  assert.equal(failedLogin.actor_email, 'unknown@example.com');
+  assert.throws(() => store.recordSystemAudit(db, {
+    actor: admin, portal: 'Unknown', action: 'Invalid entry'
+  }), /Audit portal is invalid/);
   db.close();
 });
 
